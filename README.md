@@ -1,0 +1,289 @@
+# Optinshandel1 — Alpha Options Research & Execution
+
+**Version:** `0.1.0-alpha.1`
+
+**Status:** Alpha / Research & Sandbox
+
+**Standard:** `EXECUTION_MODE=SHADOW_PAPER`
+
+Optinshandel1 ist eine modulare Python-/FastAPI-Anwendung für regelbasierte Options-Recherche, Backtests, Shadow-Auswertung und ein deterministisches Risk-Gate. Sie enthält Referenzimplementierungen für **AMP 1-2-2** und **35-35-35**. Es gibt **keine garantierte ROI**, keine Renditeversprechen und keine automatisch promoted Live-Strategie. Diese Software ist keine Anlageberatung.
+
+> **Sicherheitsprinzip:** LLM-/Agenten-Komponenten klassifizieren Regime, orchestrieren Research-Tools und erzeugen JSON-Vorschläge. Sie sind **kein Order-Router**. Limits, Sizing, Kill-Switches und Broker-Aufrufe sind deterministischer Code. Fehlende oder widersprüchliche Daten führen grundsätzlich zu `BLOCK`.
+
+## 1. Schnellstart
+
+Voraussetzungen: Python 3.11+ und optional Docker Compose.
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install --upgrade pip
+pip install -e '.[dev]'
+cp .env.example .env
+pytest
+ruff check src tests
+python -m app demo
+```
+
+Der Demo-Lauf verwendet ausschließlich synthetische, deterministische Snapshots. Er ist kein Marktdaten-Feed und kein Performance-Beleg.
+
+### Backtest und Shadow
+
+```bash
+# Backtest mit Kostenannahmen; Ausgabe als JSON und optional in var/
+python -m app backtest \
+  --strategy playbook3535 \
+  --initial-equity 1000000 \
+  --risk-budget 20000 \
+  --slippage-bps 1 \
+  --fee-per-leg 0.65 \
+  --output var/backtest.json
+
+# Shadow: gleiche Intent-/Risk-Logik, aber kein Broker-Call
+python -m app shadow --strategy amp122 --output var/shadow.json
+
+# Ein Shadow-Worker-Batch
+python -m app worker --strategy playbook3535
+```
+
+Ohne `--data` wird `app.backtest.demo.make_demo_snapshots()` verwendet. Für eigene Daten:
+
+```bash
+python -m app backtest --data examples/my_snapshots.json --strategy playbook3535
+```
+
+Das JSON-Format ist `{"snapshots": [...]}` oder eine Liste von `MarketSnapshot`-Objekten. Alle Datetimes müssen Zeitzonen enthalten; Geldwerte werden als `Decimal` verarbeitet.
+
+### Chronologischer Out-of-Sample-Split
+
+```bash
+python -m app backtest \
+  --data examples/my_snapshots.json \
+  --out-of-sample \
+  --train-end 2026-06-30T23:59:59Z \
+  --test-start 2026-07-01T00:00:00Z
+```
+
+Train und Test werden getrennt mit unabhängigem Startkapital gerechnet. Der Split ist chronologisch und überschneidungsfrei; die Parameterwahl darf nicht auf dem Testset erfolgen.
+
+### Crash-/Spike-Stresstest
+
+```bash
+python -m app backtest \
+  --data examples/my_snapshots.json \
+  --stress-test --stress-scenario crash --stress-shock-pct 0.05
+
+python -m app backtest \
+  --data examples/my_snapshots.json \
+  --stress-test --stress-scenario spike --stress-shock-pct 0.001
+```
+
+Der Stresstest verändert die bereits simulierten Trade-Outcomes: `crash` subtrahiert pro Trade `shock_pct * initial_equity`, `spike` erhöht zusätzlich Slippage um denselben Betrag. Metriken werden neu berechnet. Das ist eine Szenarioanalyse des beobachteten Trade-Sets, keine Prognose, dass ein Crash-Regime diese Trades erzeugt.
+
+## 2. API und Dashboard
+
+```bash
+python -m app serve
+# oder: uvicorn app.api.main:app --host 0.0.0.0 --port 8000
+```
+
+- `/` — minimales Dashboard; verwendet nur relative URLs.
+- `/health` — Version, Modus, Audit- und Kill-Switch-Status.
+- `/health/ready` — nicht bereit, wenn Audit ungültig oder Kill-Switch aktiv ist.
+- `/metrics` — Prometheus-Textformat.
+- `POST /api/v1/regime/classify` — deterministische Regime-Klassifikation.
+- `POST /api/v1/risk/evaluate` — Risk-Entscheidung ohne Order.
+- `POST /api/v1/execution/shadow` — erzwingt Shadow, auch wenn der Server später Live-fähig wäre.
+- `GET /api/v1/audit/events` — hash-kettige Audit-Events.
+- `GET /api/v1/kill-switch`, `POST /api/v1/kill-switch/activate`, `POST /api/v1/kill-switch/reset` — Operator-Kontrolle.
+
+**Alpha-Sicherheitshinweis:** Die API hat keine eingebaute Authentifizierung/Autorisierung. Sie gehört hinter eine authentifizierende Gateway-/Netzwerkschicht, bevor sie nicht vertrauenswürdigen Clients ausgesetzt wird. Es gibt bewusst keinen öffentlichen Live-Order-Endpunkt.
+
+## 3. Architektur
+
+```text
+MarketDataAdapter / PointInTimeCache
+        |
+        v
+MarketSnapshot -> StrategyContext -> Strategy (AMP122 / Playbook3535)
+        |                              |
+        |                              v
+        |                    TradeIntent (JSON)
+        |                              |
+        v                              v
+RiskGate (deterministic, fail-closed) <---- Account / Regime / Quotes / Earnings
+        |
+        v
+ExecutionEngine -> SHADOW_PAPER | PAPER | TINY_LIVE | LIVE
+        |                              |
+        |                              +-> BrokerAdapter (Protocol)
+        v                              |       +-> SandboxBrokerAdapter (paper only)
+AuditLog (JSONL / SQLite / Memory)     |       +-> production adapter (explicit implementation)
+        |
+        +-> AlertSink (logging / webhook)
+
+ResearchAgent -> RegimeClassifier / ResearchTool / MCPClient
+              -> Backtest-/Screener-Orchestrierung / JSON-Vorschlag
+              -X-> kein Broker-Zugriff
+```
+
+Module:
+
+| Modul | Verantwortung |
+|---|---|
+| `src/app/data_layer/` | Markt-/Optionsdaten, IV/HV und Earnings-Kontexte, Point-in-Time-Cache, Regime-Classifer |
+| `src/app/research_agent/` | Tool-/MCP-Grenze, Hypothesen-Orchestrierung, Anti-Overfitting-Guardrails |
+| `src/app/risk_gate/` | Deterministische Limits, Fractional Kelly, globaler Kill-Switch |
+| `src/app/execution_engine/` | Risk-Validierung, Shadow/Paper/Live-Gate, Idempotency, Timeout/Reprice, Reconciliation, GTC-Planer |
+| `src/app/audit_monitor/` | Hash-kettige JSONL-/SQLite-Logs, Slippage, Alerts |
+| `src/app/backtest/` | Event-getriebener Backtest, Shadow-Runner, Split-/Stress-Suite |
+| `src/app/api/`, `src/app/worker.py` | FastAPI, Dashboard und Shadow-Batch-Worker |
+
+Die zentralen Pydantic-Verträge liegen in `src/app/schemas.py`: `MarketRegime`, `TradeIntent`, `RiskDecision`, `ExecutionReport`, `AuditEvent` sowie `OptionQuote`, `AccountState`, `RiskContext`, `Fill` und weitere.
+
+## 4. Risk-Gate: verbindliche Regeln
+
+Die Standards sind konservative Alpha-Defaults, keine Markt- oder Broker-Empfehlung. Alle Limits sind in `RiskConfig` bzw. den `OPTINSHANDEL_RISK_*`-Umgebungsvariablen configurierbar, aber mit Validierungen.
+
+| Prüfung | Default / Formel | Verhalten |
+|---|---|---|
+| Trade-Risiko | `max_loss / equity <= 0.05`; hart max. `0.10` | Überschreitung: `TRADE_RISK_LIMIT` |
+| Absolute Trade-Grenze | optional `max_trade_risk_amount` | Überschreitung: `TRADE_RISK_LIMIT` |
+| Working Capital | bestehende Exposure + neues `capital_at_risk <= 0.50 * working_capital` | `WORKING_CAPITAL_LIMIT` |
+| Cash-/Margin-Puffer | `cash - capital_at_risk >= max(0.10 * equity, margin_used)` | `CASH_BUFFER_LIMIT` |
+| Tagesverlust | `-daily_pnl / day_start_equity >= 0.03` oder Lockout | `DAILY_LOSS_LIMIT` / `DAILY_LOSS_LOCKOUT` |
+| Drawdown | `(peak_equity - equity) / peak_equity >= 0.10` | `MAX_DRAWDOWN`, Kill-Switch aktiv |
+| Datenfrische | Account/Regime/Quotes max. 900 s alter bzw. nicht mehr als 1 s Zukunft | `STALE_*` |
+| Spread | `(ask - bid) / mid <= 0.10` | `SPREAD_LIMIT` |
+| Liquidität | Volume >= 10 und Open Interest >= 20 | `LIQUIDITY_LIMIT` |
+| Earnings | 7 Tage vor Verfall plus 1-Tag-Blackout um das Event | `EARNINGS_BLOCK` |
+| Orderart | nur `LIMIT` | `MARKET_ORDER_NOT_ALLOWED` |
+| Agenten-Loops | Revenge-Roll, Martingale, Doubling; aktiver unklassifizierter Loop | `AGENT_LOOP_*` |
+| Globale Kill-Switch | manuell aktiviert | `KILL_SWITCH_ACTIVE` |
+
+Fehlende Account-, Regime- oder Quote-Daten, unvollständige Snapshots, mehrdeutige Quotes, ungültige Bid/Ask und Quote-Mismatches sind Fail-Closed-Fälle. Das Gate verändert Context oder Intent nicht. `RiskGate.require_allowed()` wirft bei Blockade `RiskBlockedError`.
+
+### Fractional Kelly
+
+`app.risk_gate.fractional_kelly_sizer` berechnet:
+
+```text
+b = avg_win / avg_loss
+full_kelly = max(0, win_rate - (1 - win_rate) / b)
+fractional_kelly = min(full_kelly, kelly_cap) * fractional
+risk_budget = min(equity * fractional_kelly, max_risk_per_trade)
+units = floor(risk_budget / (avg_loss * contract_multiplier))
+```
+
+Negative Expectancy, ungültige Statistiken oder Division durch null ergeben null Contracts. Das Sizing ist bewusst geclamped und ersetzt keine manuelle Risikoentscheidung.
+
+### Globaler Kill-Switch
+
+```bash
+# Aktivieren (Operator/Gateway erforderlich)
+curl -X POST https://<api-host>/api/v1/kill-switch/activate \
+  -H 'Content-Type: application/json' \
+  -d '{"reason":"incident: data reconciliation failed","actor":"operator"}'
+
+# Status
+curl https://<api-host>/api/v1/kill-switch
+
+# Reset nur mit expliziter manueller Bestätigung
+curl -X POST https://<api-host>/api/v1/kill-switch/reset \
+  -H 'Content-Type: application/json' \
+  -d '{"reason":"post-incident review complete","actor":"operator","confirmation":"MANUAL_RESET"}'
+```
+
+Aktivierung blockiert neue Intents und macht `/health/ready` nicht bereit. Reset ist kein automatischer Self-Healing-Schritt. Details: [docs/INCIDENT_RESPONSE.md](docs/INCIDENT_RESPONSE.md).
+
+## 5. Referenz-Strategien und Annahmen
+
+### `Amp122CampaignStrategy`
+
+- Benötigt fünf passende, liquide Quotes desselben Underlyings: ein Long nahe 35 Delta und vier Short-Legs nahe 20/30/40/50 Delta.
+- Erzeugt **ein Single-Ticket-Intent** mit fünf Legs; Campaign-Stages steuern den Zeitpunkt, nicht eine Verdopplung.
+- Vol-/Tail-Check blockiert fehlende IV/HV-/Tail-Daten sowie Stress-/Crash-/Spike-Regime nach Default.
+- `max_loss`/`capital_at_risk` sind für Sandbox ein **Risk-Budget-Cap**, keine broker-spezifische Marginberechnung. Vor Live muss ein Adapter eine echte Worst-Case-/Margin-Validierung liefern.
+
+### `Playbook3535Strategy`
+
+- Wählt einen Short-Put nahe 35 Delta desselben Underlyings.
+- Benötigt `IV / 20d HV >= 1`, prüft Tail-Risiko und überspringt Earnings-Konflikte.
+- Red-Day-Skalierung ist standardmäßig `0.5 * base_quantity`, abgerundet auf ganze Contracts; weniger als ein Contract bedeutet kein Trade. Es gibt kein Martingale/Verdoppeln.
+- Cash-Cap und Worst-Case-Short-Put-Verlust (`strike * multiplier - Entry-Credit`, ohne Fees/Assignment-Kosten) begrenzen die Menge.
+- `profit_target_pct=0.65` und GTC: Das Exit-Ziel ist **65 % des ursprünglichen Credits realisiert**, also 35 % Rest-Credit. `ProfitTargetPlanner` benötigt explizite Referenzpreise und erzeugt einen deterministischen Exit-Intent.
+
+Beide Strategien sind Research-/Paper-Vorlagen. Sie sind noch keine live-zertifizierten Strategien. Details: [docs/STRATEGIES.md](docs/STRATEGIES.md).
+
+## 6. Backtest-Metriken und Kosten
+
+Der Alpha-Backtester simuliert eine offene Campaign nach der anderen. Entry verwendet Ask/Bid und Exit verwendet Bid/Ask. Slippage wird auf Entry und Exit als adverser Kostenannahme aufgeschlagen; Fees werden pro Leg berechnet. Fehlende Exit-Quotes am Final-Snapshot werden mit Entry-Preisen geschlossen und im Trade sowie in `metadata.missing_exit_quotes` markiert.
+
+Ausgegeben werden:
+
+- `net_pnl`, `net_expectancy` (durchschnittlicher Net-PnL pro Trade), `expectancy_pct`
+- `win_rate`, `max_drawdown_pct`, `recovery_time_bars`
+- `tail_loss` (positive Größe des empirischen 5.-Perzentil-Outcomes; bei kleinen Stichproben konservativ)
+- `slippage`, `fees`, Equity-Curve und vollständige Trade-Details
+- Skip-/Risk-Block-Gründe und Annahmen in `metadata`
+
+Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-/Margin-Accounting. Daily P&L wird pro Event zurückgesetzt; Drawdown wird über den Running Peak gemessen. Details: [docs/BACKTESTING.md](docs/BACKTESTING.md).
+
+## 7. Adapter und Credentials
+
+Marktdaten und Broker sind Protocols, keine erfundenen SDK-Aufrufe:
+
+- Marktdaten-Erweiterungspunkte: FlashAlpha, ORATS, Polygon, ThetaData, CBOE.
+- Broker-Erweiterungspunkte: Tradier, tastytrade, Interactive Brokers, TradeStation, Schwab.
+- Alpha enthält `MockMarketDataAdapter` und `SandboxBrokerAdapter` (`paper_mode=True`).
+- Ein nicht implementierter Vendor-Name wirft `AdapterNotConfigured`; er erfindet keine Endpoint- oder SDK-Logik.
+- Credentials gehören in einen Secret Manager bzw. eine nicht versionierte `.env`. `.env.example` enthält keine Secrets.
+
+### API-Keys und Secrets
+
+Für Mock-/Shadow-Läufe sind keine API-Keys erforderlich. Für spätere Adapter werden die jeweiligen Vendor-Schlüssel ausschließlich über den Secret Manager der Deployment-Umgebung bereitgestellt (beispielsweise `FLASHALPHA_API_KEY`, `POLYGON_API_KEY`, `THETADATA_API_KEY` oder `CBOE_API_KEY`). Broker-Zugänge werden erst nach einer expliziten Adapter-Implementierung und Freigabe konfiguriert. Schlüssel niemals in `.env`-Commits, Logs, Snapshot-Dateien, URLs oder Chat schreiben.
+
+Broker-Protokoll: `submit_order`, `get_order`, `cancel_order`, `reprice_order`, `paper_mode`; Idempotency-Key, Limit-/Single-Ticket-Intent, Timeout und Reconciliation sind im Engine-Vertrag vorgesehen. Details: [docs/ADAPTERS.md](docs/ADAPTERS.md).
+
+## 8. Paper → Shadow → Tiny-Live-Gate
+
+Eine Promotion ist manuell und nicht automatisch:
+
+1. **Daten:** Punkt-in-Time-Reconciliation, vollständige Quotes/Earnings, keine Lookahead-Verletzung.
+2. **Research:** chronologischer Out-of-Sample-Split, Parameter-Guardrails, Crash-/Spike-Stresstests und Kosten-/Tail-Analyse.
+3. **Shadow:** Intent-/Risk-Parität über mehrere Regime; keine Broker-Calls; Audit und Alerts funktionieren.
+4. **Deterministic Gates:** Unit-/Integrationstests für fehlende Daten, Earnings, Drawdown, Daily Loss, Liquidität, Cash-Cap und Agenten-Loops müssen grün sein.
+5. **Broker-Validierung:** echter Non-Paper-Adapter, Margin-/Worst-Case-Prüfung, Idempotency-, Timeout-, Reprice- und Reconciliation-Tests in einer kontrollierten Umgebung.
+6. **Freigabe:** Config `TINY_LIVE`/`LIVE`, `live_approved=true`, eindeutiger `live_approval_reference`, deterministischer `LiveValidation`-Receipt und Notional-Cap. Tiny-Live darf nicht zu Live eskaliert werden, ohne neue Freigabe.
+
+Auch nach bestandenem Gate bleibt jedes Order durch das Risk-Gate abhängig. Ein Agent kann die Freigabe nicht selbst erteilen.
+
+## 9. Tests, Docker und Betrieb
+
+```bash
+pytest                         # Unit-/IntegrationTests
+ruff check src tests          # statische Checks
+python -m app demo            # deterministischer Smoke-Lauf
+
+# Docker (nach cp .env.example .env)
+docker compose up --build
+```
+
+Runtime-Daten und Reports gehören unter `var/` und sind per `.gitignore` ausgeschlossen. JSONL ist append-only mit SHA-256-Hash-Chain und optional fsync; SQLite bietet denselben AuditLog-Vertrag. Eine Hash-Chain ist in Alpha **kein WORM-/Unveränderbarkeits-Garantie-Ersatz** für einen kompromittierten Host. Postgres kann denselben `AuditLog`-Protocol implementieren; ein Postgres-Adapter ist in diesem Alpha nicht mitgeliefert.
+
+Weitere Dokumente:
+
+- [Architektur](docs/ARCHITECTURE.md)
+- [Risk-Gate](docs/RISK_GATE.md)
+- [Strategien](docs/STRATEGIES.md)
+- [Backtesting](docs/BACKTESTING.md)
+- [Adapter](docs/ADAPTERS.md)
+- [API](docs/API.md)
+- [Runbook](docs/RUNBOOK.md)
+- [Incident Response](docs/INCIDENT_RESPONSE.md)
+- [Annahmen und Risiken](docs/ASSUMPTIONS_AND_RISKS.md)
+- [Changelog](CHANGELOG.md)
+
+## 10. Version und Lizenz
+
+Alpha `0.1.0-alpha.1`, initialer strukturierter Release-Stand am 2026-12-30. Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.

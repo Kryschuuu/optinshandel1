@@ -1,0 +1,76 @@
+# Architektur
+
+## Ziel und Grenzen
+
+Optinshandel1 trennt Research, deterministische Risikoentscheidung und Execution. Der Agent ist kein Order-Router. Die Execution-Engine ist der einzige Ort, der einen BrokerAdapter aufrufen darf, und nur nach einem `ALLOW`-Risk-Decision.
+
+## Abhängigkeit und Datenfluss
+
+```text
+MarketDataAdapter
+  -> MarketSnapshot (point in time)
+  -> StrategyContext
+  -> StrategyDecision / TradeIntent
+  -> RiskGate.evaluate()
+  -> ExecutionEngine.execute()
+  -> BrokerAdapter (nur PAPER oder freigegebener Live-Modus)
+  -> ExecutionReport / Fill
+  -> AuditLog / AlertSink / Reconciliation
+```
+
+ResearchAgent kann Regime klasifizieren, ResearchTools/MCP-Clients aufrufen und Backtest-Spezifikationen orchestrieren. Er erhält keinen ExecutionEngine- oder BrokerAdapter-Referenz und kann keine Live-Freigabe erzeugen.
+
+## Module
+
+### data_layer
+
+- `MarketDataAdapter`: `get_snapshot(symbol, as_of)`.
+- `PointInTimeMarketDataAdapter`: optionale Regime-/Quote-/Earnings-Zugriffe.
+- `PointInTimeCache`: sortiert Snapshots, wählt den letzten Stand `<= as_of` und filtert future Quotes. Future genestete Daten werden als `INCOMPLETE` markiert, nicht still als vollständig ausgegeben.
+- `MockMarketDataAdapter`: deterministischer Sandbox-Adapter; fehlende Stände liefern `None`.
+- `RegimeClassifier`: Schwellen für VIX, IV/HV und Tail-Risiko; keine KI-Entscheidung.
+
+### research_agent
+
+- `ResearchTool` und `MCPClient` sind Protocols.
+- `FunctionResearchTool` und `MCPResearchTool` adapterisieren nur Research-Funktionen.
+- `AntiOverfittingGuard` verlangt chronologische Splits, Out-of-Sample, begrenzte Parametergrids und Crash-/Spike-Stresstests.
+- `ResearchAgent.propose_trade()` liefert einen `StrategyDecision`; er sendet keine Orders.
+
+### risk_gate
+
+- `RiskGate` ist deterministisch für einen gegebenen Context und einen gegebenen Kill-Switch-Zustand.
+- `RiskConfig` validiert Limits beim Aufbau.
+- `KillSwitch` ist thread-sicher und manuell resetbar.
+- `fractional_kelly_sizer` ist ein reines Sizing-Werkzeug mit Whole-Contract-Ergebnis.
+
+### execution_engine
+
+- `ExecutionEngine` validiert zunächst das Risk-Gate und auditiert die Autorisierung vor einem Broker-Call.
+- `SHADOW_PAPER` erzeugt einen Report mit `broker_called=false`.
+- `PAPER` verlangt einen Paper-Broker.
+- `TINY_LIVE` und `LIVE` verlangen exakt den konfigurierten Modus, Config-Freigabe, deterministischen Validierungs-Receipt, Non-Paper-Broker und Notional-Cap.
+- `BrokerAdapter` definiert submit/get/cancel/reprice. `SandboxBrokerAdapter` ist paper-only.
+- `ProfitTargetPlanner` erzeugt GTC-Exit-Intents aus expliziten Referenzpreisen.
+
+### audit_monitor
+
+- `AuditLog`: `append_event`, `list_events`, `verify`.
+- JSONL und SQLite implementieren eine SHA-256-Hash-Chain. Memory ist für Tests/Embedding.
+- `calculate_slippage` unterscheidet Expected Fill, Actual Fill und ursprüngliches Limit.
+- `AlertSink` wird durch Logging oder einen explizit konfigurierten Webhook implementiert.
+
+### backtest und worker
+
+- `BacktestEngine`: Campaign-Level-Event-Simulation mit Kosten und Risiko-Gate.
+- `ShadowRunner`:Strategy-/Risk-/Execution-Fluss ohne Broker.
+- `BacktestSuite`: echte chronologische Splits und dokumentierte Trade-Outcome-Stresstests.
+- `ShadowWorker`: batch-orientierte Shadow-Schnittstelle; keine Live-Queue.
+
+## Persistenz und Integrität
+
+JSONL wird bei jedem Append geflusht und optional fsync'ed. Beim Start und vor Append wird die Chain verifiziert. SQLite speichert dieselben Event-JSON-Werte mit sequentieller Primary Key. Die Chain erkennt nachträgliche Änderungen, ersetzt aber keine WORM-Speicherung, Backup-, Zugriffskontrollen oder Host-Härtung.
+
+## Extension Points
+
+FlashAlpha, ORATS, Polygon, ThetaData, CBOE, Tradier, tastytrade, Interactive Brokers, TradeStation und Schwab sind bewusst nur benannte Extensions. Ein echter Adapter implementiert die protocols, validiert point-in-time und Credentials und wird explizit ausgewählt. Es werden keine erfundenen SDK-Methoden aufgerufen.
