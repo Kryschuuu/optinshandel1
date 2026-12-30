@@ -218,6 +218,14 @@ def create_app(
                 "slippage_to_exit": raw.get("last_slippage_to_exit", "0"),
                 "exit_broker_order_id": open_position.get("exit_broker_order_id"),
             }
+
+        def safe_decimal(value: Any) -> Decimal:
+            try:
+                parsed = Decimal(str(value))
+                return parsed if parsed.is_finite() else Decimal("0")
+            except (InvalidOperation, TypeError, ValueError):
+                return Decimal("0")
+
         try:
             fee_per_leg = Decimal(str(raw.get("fee_per_leg", "0")))
             slippage_bps = Decimal(str(raw.get("slippage_bps", "0")))
@@ -232,6 +240,18 @@ def create_app(
             fee_per_leg = Decimal("0")
             slippage_bps = Decimal("0")
             equity = Decimal("0")
+        closed_trades = raw.get("closed_trades") or []
+        closed_trades = closed_trades if isinstance(closed_trades, list) else []
+        equity_curve = raw.get("equity_curve") or []
+        equity_curve = equity_curve if isinstance(equity_curve, list) else []
+        curve_drawdowns = [
+            safe_decimal(point.get("drawdown_pct"))
+            for point in equity_curve
+            if isinstance(point, dict)
+        ]
+        max_drawdown = safe_decimal(
+            raw.get("max_drawdown_pct", max(curve_drawdowns, default=Decimal("0")))
+        )
         return JSONResponse(
             {
                 "status": "ok",
@@ -241,10 +261,15 @@ def create_app(
                 "broker_kind": raw.get("broker_kind", "sandbox_in_memory"),
                 "snapshots_processed": len(raw.get("processed", [])),
                 "initial_equity": str(raw.get("initial_equity", "0")),
+                "risk_budget": str(safe_decimal(raw.get("risk_budget", "0"))),
                 "realized_pnl": str(raw.get("realized_pnl", "0")),
                 "unrealized_pnl": str(raw.get("last_unrealized", "0")),
                 "equity": str(equity),
                 "cash": str(raw.get("cash", "0")),
+                "peak_equity": str(safe_decimal(raw.get("peak_equity", equity))),
+                "max_drawdown_pct": str(max_drawdown),
+                "total_fees": str(safe_decimal(raw.get("total_fees", "0"))),
+                "total_slippage": str(safe_decimal(raw.get("total_slippage", "0"))),
                 "margin_used": str(
                     (open_position or {}).get("intent", {}).get("max_loss", "0")
                     if isinstance(open_position, dict)
@@ -255,10 +280,11 @@ def create_app(
                 "slippage_bps": str(slippage_bps),
                 "fees_modeled": fee_per_leg > 0,
                 "slippage_modeled": slippage_bps > 0,
+                "trade_count": len(closed_trades),
                 "open_position": position_view,
                 "events": list(raw.get("events", []))[-25:],
-                "trades": list(raw.get("closed_trades", []))[-10:],
-                "equity_curve": raw.get("equity_curve", []),
+                "trades": closed_trades[-10:],
+                "equity_curve": equity_curve,
             }
         )
 

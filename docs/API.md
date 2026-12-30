@@ -13,12 +13,12 @@ Start: `python -m app serve` oder `uvicorn app.api.main:app --host 0.0.0.0 --por
 | POST | `/api/v1/risk/evaluate` | RiskDecision, keine Order |
 | POST | `/api/v1/execution/shadow` | erzwingt Shadow-Report |
 | POST | `/api/v1/execution/paper` | Paper-Report über Sandbox-Broker; nur mit `EXECUTION_MODE=PAPER` ausführbar, sonst `REJECTED`/`MODE_NOT_ENABLED_IN_CONFIG` |
-| GET | `/api/v1/paper/session` | read-only Status der persistierten Paper-Session (Equity, P&L, Kosten-Flags, offene Position mit Mark, letzte Events/Trades, Equity-Kurve); verändert keinen State; `status=no_session` ohne State-Datei |
+| GET | `/api/v1/paper/session` | read-only Status der persistierten Paper-Session (Equity, P&L, Peak/Drawdown, Kosten-/Slippage-Summen, Kosten-Flags, offene Position mit Mark, letzte Events/Trades, Equity-Kurve); verändert keinen State; `status=no_session` ohne State-Datei |
 | GET | `/api/v1/audit/events` | Audit-Events |
 | GET | `/api/v1/kill-switch` | Kill-Switch-Status |
 | POST | `/api/v1/kill-switch/activate` | globale Blockade aktivieren |
 | POST | `/api/v1/kill-switch/reset` | manueller Reset mit Bestätigung |
-| GET | `/` | Dashboard (nur relative URLs; Kill-Switch-Buttons mit `MANUAL_RESET`) |
+| GET | `/` | Redesigntes Paper-Dashboard (Sidebar-Navigation, KPIs, interaktive Equity-Kurve, Positionen/Trades, Event-Filter, Audit/Health; Kill-Switch-Dialog mit `MANUAL_RESET`; nur relative URLs) |
 
 ## Risk-/Shadow-Request
 
@@ -53,11 +53,23 @@ Ohne exakte Bestätigung liefert der Reset `409`. Aktivierung und Reset werden a
 
 `GET /api/v1/paper/session` liest `OPTINSHANDEL_PAPER_STATE_PATH` (Default `var/paper_state.json`), das `python -m app paper` schreibt. Antwort-Status:
 
-- `ok` — Session vorhanden; Felder u. a. `equity`, `realized_pnl`, `unrealized_pnl`, `margin_used` (Alpha-Näherung), `fees_modeled`, `slippage_modeled`, `open_position` (Legs mit Mark), `events`, `trades`, `equity_curve`. Nicht-numerische Kosten-/Slippage-Werte in einem State-File degradieren definiert auf 0, statt einen Fehler zu werfen.
+- `ok` — Session vorhanden; Felder u. a. `equity`, `initial_equity`, `risk_budget`, `realized_pnl`, `unrealized_pnl`, `cash`, `peak_equity`, `max_drawdown_pct` (Maximum aus der Equity-Kurve), `total_fees`, `total_slippage`, `margin_used` (Alpha-Näherung), `fees_modeled`, `slippage_modeled`, `trade_count`, `open_position` (Legs mit Mark), `events`, `trades`, `equity_curve`. Nicht-numerische Kosten-/Slippage-Werte in einem State-File degradieren definiert auf 0, statt einen Fehler zu werfen.
 - `no_session` — keine State-Datei.
 - `error` — State nicht lesbar oder unbekannte Version (`STATE_UNREADABLE:<Typ>`, `UNSUPPORTED_STATE_VERSION`); kein Traceback.
 
 Der Endpunkt ist rein lesend und führt keine Orders aus.
+
+## Dashboard
+
+`GET /` liefert eine einzelne HTML-Datei mit Inline-CSS und Inline-JS (keine externen Skripte, Stylesheets oder Fonts; keine `localhost`-/`127.0.0.1`-URLs). Das Layout besteht aus:
+
+- **Sidebar** mit Bereichsnavigation (Übersicht, Equity-Verlauf, Offene Positionen, Geschlossene Trades, Decisions/Events, Audit & System) und permanent erreichbarem Kill-Switch-Panel.
+- **Topbar** mit Verbindungsstatus, letzter Aktualisierung, abschaltbarem Auto-Refresh (5/15/30 s) und manuellem Reload.
+- **Übersicht** mit sechs KPI-Karten; **Equity-Verlauf** als SVG-Flächen-/Liniendiagramm mit Hover-Tooltip (Equity, Zeitstempel, Drawdown).
+- **Tabellen** für offene Positionen (Mark-to-Market, Entry-CF, Unrealized P&L, Mark-Status) und geschlossene Trades (Entry-/Exit-CF, Realisiert P&L, Fees, Slippage).
+- **Event-Feed** mit Volltextsuche und Status-Filter; **Audit & System** mit Audit-Kettenstatus, Hash-Präfix, Kostenmodell-Flags und Health-Werten.
+
+Der Kill-Switch nutzt einen modalen Dialog statt `window.prompt`: Aktivierung erfordert einen Grund, der Reset exakt `MANUAL_RESET`. Fehler beim Laden oder ein unlesbarer Session-State werden als Banner angezeigt; Aktionen melden Toast-Nachrichten. Alle dynamischen Werte werden per `textContent` gesetzt (kein `innerHTML`). Die API-Endpunkte und ihre Sicherheitsgrenzen bleiben unverändert.
 
 ## Sicherheit
 

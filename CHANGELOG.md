@@ -2,6 +2,30 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.4] - 2026-12-30
+
+GUI-/Dashboard-Release: überarbeitetes, responsives Layout und erweitertes Session-Read-Modell. Suite nach dem Release: **178 passed, 2 skipped** (Live-Smoke ohne Keys), `ruff check src tests` sauber.
+
+### Added
+
+- **Neues Dashboard-Layout** (`src/app/api/dashboard.html`): Sidebar mit Bereichsnavigation und permanentem Kill-Switch-Panel, sticky Topbar mit Verbindungsstatus, Auto-Refresh (5/15/30 s, abschaltbar) und manuellem Reload, sechs KPI-Karten, Tabellen für offene Positionen (Mark-to-Market) und geschlossene Trades, filterbarer Decision-Event-Feed (Volltextsuche + Status-Select), Audit-/Health-Panel mit Kettenstatus und Hash-Präfix, Toast-Meldungen sowie modale Kill-Switch-Dialoge (Aktivierung mit Grund, Reset nur mit exakt `MANUAL_RESET`). Lade-/Fehlerzustände werden als Banner angezeigt; responsives Layout für schmale Viewports, Skip-Link und ARIA-Attribute.
+- **Interaktive Equity-Kurve**: SVG-Flächen-/Liniendiagramm mit Gitternetz, Endpunkt-Markierung und Hover-Tooltip (Equity, Zeitstempel, Drawdown) sowie Start/Aktuell/Veränderung/Minimum/Maximum in der Fußzeile.
+- **Erweitertes Read-Modell** (`GET /api/v1/paper/session`): zusätzliche Felder `risk_budget`, `peak_equity`, `max_drawdown_pct` (Maximum aus der Equity-Kurve), `total_fees`, `total_slippage` und `trade_count`; ungültige Zusatzwerte degradieren definiert auf `0`.
+
+### Changed
+
+- Doku synchronisiert: README (Abschnitt 3 und Version), `docs/API.md` (neuer Abschnitt „Dashboard" und erweiterte Session-Felder), `docs/RUNBOOK.md` (Dashboard-Beobachtung und Kill-Switch), `docs/ADAPTERS.md` (Stand).
+- Versionierung auf `0.1.0-alpha.4` in `VERSION`, `pyproject.toml`, `src/app/__init__.py`, README und `docs/ADAPTERS.md`.
+
+### Fixed
+
+- **Versionsdrift**: `app.__version__` und damit `/health` sowie `/metrics` meldeten noch `0.1.0-alpha.2`, obwohl `VERSION`/README `0.1.0-alpha.3` nannten. Ein neuer Test sichert die Konsistenz aller Release-Artefakte.
+- **GUI-Robustheit**: Die doppelte DOM-ID `events` (Section und Event-Liste) löschte beim Rendern die eigenen Filter-Controls; die Liste trägt jetzt `id="events-list"`. `svgEl` hat einen Default für `attrs`, nicht-numerische Equity-Punkte werden herausgefiltert, und das Fehlerbanner für unlesbare Session-States wird nicht mehr direkt überschrieben.
+
+### Tests
+
+- Drei neue Tests für eindeutige DOM-IDs, gültige Inline-JS-Syntax (`node --check`, falls Node verfügbar), XSS-sicheres Rendern ohne `innerHTML`, erweitertes Session-Read-Modell und Versionskonsistenz. Gesamt: 178 passed, 2 skipped; `ruff check src tests` sauber.
+
 ## [0.1.0-alpha.3] - 2026-12-30
 
 Fehlerbehebungs-/Härtungs-Release auf Basis eines Code-Audits: Jeder Fix ist durch einen eigenen, isoliert lauffähigen Test abgesichert. Suite nach dem Release: **175 passed, 2 skipped** (Live-Smoke ohne Keys), Coverage **89 %**.

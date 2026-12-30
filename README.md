@@ -1,6 +1,6 @@
 # Optinshandel1 — Alpha Options Research & Execution
 
-**Version:** `0.1.0-alpha.3`
+**Version:** `0.1.0-alpha.4`
 
 **Status:** Alpha / Research & Sandbox
 
@@ -116,8 +116,8 @@ python -m app serve
 # oder: uvicorn app.api.main:app --host 0.0.0.0 --port 8000
 ```
 
-- `/` — Dashboard (Session-Status, offene Positionen mit Mark-to-Market, Events/Audit, Equity-Sparkline, Kill-Switch mit `MANUAL_RESET`-Bestätigung); verwendet nur relative URLs und keine externen JS-Abhängigkeiten.
-- `GET /api/v1/paper/session` — read-only Status der persistierten Paper-Session (aus `OPTINSHANDEL_PAPER_STATE_PATH`); verändert keinen State.
+- `/` — Paper-Dashboard mit Sidebar-Navigation, KPI-Karten (Equity, realisiertes/unrealisiertes P&L, Cash, Margin, Drawdown, Snapshots), interaktiver Equity-Kurve (Hover-Tooltip mit Zeitstempel und Drawdown), Mark-to-Market-Tabelle offener Positionen, Tabelle geschlossener Trades, filterbarem Decision-Event-Feed (Suche + Status-Select), Audit-/Health-Panel sowie Auto-Refresh (5/15/30 s, abschaltbar). Der Kill-Switch wird über einen Bestätigungs-Dialog bedient (Aktivierung mit Grund, Reset nur mit exakt `MANUAL_RESET`); alle Aktionen werden auditiert. Nutzt ausschließlich relative URLs, Inline-CSS/JS und `textContent` (keine externen Assets, kein `innerHTML`).
+- `GET /api/v1/paper/session` — read-only Status der persistierten Paper-Session (aus `OPTINSHANDEL_PAPER_STATE_PATH`); verändert keinen State. Liefert zusätzlich `risk_budget`, `peak_equity`, `max_drawdown_pct`, `total_fees`, `total_slippage` und `trade_count` für das Dashboard.
 - `/health` — Version, Modus, Audit- und Kill-Switch-Status.
 - `/health/ready` — nicht bereit, wenn Audit ungültig oder Kill-Switch aktiv ist.
 - `/metrics` — Prometheus-Textformat.
@@ -248,7 +248,7 @@ Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-/Marg
 
 ## 8. Adapter und Credentials
 
-Alpha-Stand (`0.1.0-alpha.3`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
+Alpha-Stand (`0.1.0-alpha.4`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
 
 | Kategorie | Name | Aktivierung | Keys (nur Umgebung) |
 |---|---|---|---|
@@ -319,4 +319,4 @@ Weitere Dokumente:
 
 ## 11. Version und Lizenz
 
-Alpha `0.1.0-alpha.3` (Paper-Trading-Stufe: Polygon-Datenfeed, Alpaca-Paper-Broker, Kosten-/Margin-Modell, Dashboard). Vorheriger Stand `0.1.0-alpha.2`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.
+Alpha `0.1.0-alpha.4` (Paper-Trading-Stufe: Polygon-Datenfeed, Alpaca-Paper-Broker, Kosten-/Margin-Modell, überarbeitetes Paper-Dashboard). Vorheriger Stand `0.1.0-alpha.3`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.

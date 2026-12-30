@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 from decimal import Decimal
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -87,6 +90,58 @@ def test_dashboard_uses_only_relative_urls_and_has_gui_sections(tmp_path):
     assert "MANUAL_RESET" in html
     assert "Offene Positionen" in html
     assert "<script src=" not in html  # no external JS dependency
+
+
+def test_dashboard_layout_has_unique_ids_and_valid_inline_js(tmp_path):
+    """The redesigned shell must keep unique DOM ids and syntactically valid JS.
+
+    Duplicate ids were a real failure mode of the previous markup: cloning an
+    id for the event feed wiped out its own filter controls during render.
+    """
+    html = _client(tmp_path).get("/").text
+
+    class IdCollector(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.ids: list[str] = []
+
+        def handle_starttag(self, tag, attrs):
+            for key, value in attrs:
+                if key == "id" and value:
+                    self.ids.append(value)
+
+    collector = IdCollector()
+    collector.feed(html)
+    duplicates = sorted({item for item in collector.ids if collector.ids.count(item) > 1})
+    assert not duplicates, f"duplicate DOM ids: {duplicates}"
+
+    for element_id in (
+        "kpi-grid",
+        "equity-sparkline",
+        "equity-stats",
+        "positions-body",
+        "trades-body",
+        "events-list",
+        "event-search",
+        "event-status",
+        "audit-tail",
+        "health",
+        "modal",
+        "modal-input",
+        "toasts",
+        "auto-refresh",
+        "refresh-interval",
+    ):
+        assert f'id="{element_id}"' in html
+    assert "innerHTML" not in html, "dynamic values must be rendered via textContent"
+    script = re.search(r"<script>\s*(.*?)\s*</script>", html, re.S)
+    assert script is not None
+    node = shutil.which("node")
+    if node:  # syntax check when a JS runtime is available; never required offline
+        result = subprocess.run(
+            [node, "--check", "-"], input=script.group(1), text=True, capture_output=True
+        )
+        assert result.returncode == 0, result.stderr
 
 
 def test_kill_switch_via_gui_endpoints_requires_manual_reset(tmp_path):
@@ -234,6 +289,39 @@ def test_env_example_contains_names_only_for_vendor_secrets():
             assert value == "", f"{name} must not carry a value in .env.example"
     assert "OPTINSHANDEL_BROKER_ADAPTER=sandbox" in text or "OPTINSHANDEL_BROKER_ADAPTER=mock" in text
     assert "EXECUTION_MODE=SHADOW_PAPER" in text
+
+
+def test_version_is_consistent_across_release_artifacts():
+    from app import __version__
+
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    assert __version__ == version
+    assert f'version = "{version}"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert f"**Version:** `{version}`" in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"## [{version}]" in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+
+
+def test_paper_session_endpoint_exposes_dashboard_read_model(tmp_path):
+    session = PaperSession(
+        create_strategy("playbook3535"), fee_per_leg=Decimal("1"), slippage_bps=Decimal("10")
+    )
+    session.run(make_demo_snapshots())
+    state_path = tmp_path / "paper_state.json"
+    session.save_state(state_path)
+    raw = json.loads(state_path.read_text(encoding="utf-8"))
+
+    body = _client(tmp_path).get("/api/v1/paper/session").json()
+    assert body["status"] == "ok"
+    assert body["risk_budget"] == raw["risk_budget"]
+    assert Decimal(body["peak_equity"]) == Decimal(raw["peak_equity"])
+    assert Decimal(body["total_fees"]) == Decimal(raw["total_fees"])
+    assert Decimal(body["total_slippage"]) == Decimal(raw["total_slippage"])
+    assert body["trade_count"] == len(raw["closed_trades"])
+    expected_drawdown = max(
+        (Decimal(str(point["drawdown_pct"])) for point in raw["equity_curve"]),
+        default=Decimal("0"),
+    )
+    assert Decimal(body["max_drawdown_pct"]) == expected_drawdown
 
 
 def test_paper_session_endpoint_survives_non_numeric_decimal_fields(tmp_path):
