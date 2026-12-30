@@ -1,6 +1,6 @@
 # Adapter-Verträge
 
-Stand `0.1.0-alpha.3`. Jede Kategorie hat **genau eine** echte Implementierung; alle anderen Namen sind reserviert und werfen einen actionable Fehler. Die Auswahl erfolgt explizit über Konfiguration, nie implizit.
+Stand `0.1.0-alpha.4`. Jede Kategorie hat **genau eine** echte Implementierung; alle anderen Namen sind reserviert und werfen einen actionable Fehler. Die Auswahl erfolgt explizit über Konfiguration, nie implizit.
 
 ## Übersicht
 
