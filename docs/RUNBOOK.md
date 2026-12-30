@@ -16,6 +16,15 @@
 - Audit-Hash-Chain mit `audit.verify()` und `/health/ready` kontrollieren.
 - Keine Promotion allein aufgrund eines positiven Backtests.
 
+## Paper mit echten Daten/Orders (opt-in)
+
+1. Keys ausschließlich in der Umgebung/Secret-Manager setzen: `POLYGON_API_KEY`, `ALPACA_PAPER_API_KEY` (PK-Prefix), `ALPACA_PAPER_API_SECRET`. Nie in `.env`-Commits, Logs oder Chat.
+2. Read-only Smoke: `make smoke-polygon` und `make smoke-alpaca-paper` (benötigen `OPTINSHANDEL_LIVE_SMOKE=1`; ohne Keys werden sie übersprungen).
+3. Paper-Session: `python -m app paper --feed polygon --symbol SPY --broker alpaca --state var/paper_state.json --audit var/audit/paper.sqlite3 --fee-per-leg 1 --slippage-bps 100`. Ohne Keys bricht der Lauf mit einer einzeiligen Fehlermeldung (Exit 1) ab.
+4. Dashboard `/` bzw. `GET /api/v1/paper/session` beobachten; Kill-Switch bei Auffälligkeiten.
+
+**Status der Live-Verifikation:** In der Entwicklungsumgebung sind keine Vendor-Keys vorhanden. Die Live-Smoke-Läufe gegen Polygon und Alpaca Paper sind daher **ausstehend** und müssen vom Betreiber mit eigenen Paper-Keys ausgeführt und dokumentiert werden.
+
 ## Paper → Shadow → Tiny-Live
 
 Die manuellen Kriterien stehen im README Abschnitt 8. Insbesondere sind Out-of-Sample-, Stress-, Broker-Margin-, Idempotency-, Timeout-/Reprice- und Reconciliation-Tests erforderlich. Tiny-Live benötigt separate Config-Freigabe und deterministischen Validierungs-Receipt. Kein automatisches Upgrade.

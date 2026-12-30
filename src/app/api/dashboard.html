@@ -3,32 +3,259 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Optinshandel1 · Alpha</title>
+  <title>Optinshandel1 · Paper Dashboard</title>
   <style>
     :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background: #0c1220; color: #e6edf7; }
-    body { margin: 0; padding: 3rem; max-width: 1100px; margin-auto; }
-    h1 { letter-spacing: -.04em; } .badge { color: #8be9c0; border: 1px solid #28765c; padding: .35rem .7rem; border-radius: 999px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1rem; margin-top: 2rem; }
+    body { margin: 0 auto; padding: 2.5rem 2rem 4rem; max-width: 1200px; }
+    h1 { letter-spacing: -.04em; margin: .6rem 0 .2rem; }
+    h2 { font-size: 1rem; letter-spacing: .02em; margin: 0 0 .8rem; color: #9fb4d0; }
+    .top { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem; }
+    .badge { color: #8be9c0; border: 1px solid #28765c; padding: .35rem .7rem; border-radius: 999px; font-size: .75rem; letter-spacing: .08em; }
+    .badge.alert { color: #ff9d9d; border-color: #8b3b3b; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin-top: 1.5rem; }
     .card { background: #151f32; border: 1px solid #26344c; border-radius: 14px; padding: 1.2rem; }
-    button { background: #8be9c0; color: #09251b; border: 0; border-radius: 8px; padding: .7rem 1rem; cursor: pointer; font-weight: 700; }
-    pre { white-space: pre-wrap; color: #b9c9df; font-size: .85rem; }
+    .card.wide { grid-column: 1 / -1; }
+    .row { display: flex; justify-content: space-between; gap: .6rem; padding: .25rem 0; border-bottom: 1px solid #223047; }
+    .row:last-child { border-bottom: 0; }
+    .label { color: #9fb4d0; }
+    .value { font-variant-numeric: tabular-nums; text-align: right; }
+    button { background: #8be9c0; color: #09251b; border: 0; border-radius: 8px; padding: .6rem .9rem; cursor: pointer; font-weight: 700; margin: .3rem .4rem .3rem 0; }
+    button.danger { background: #ff9d9d; color: #3b0b0b; }
+    button.ghost { background: #26344c; color: #e6edf7; }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    pre { white-space: pre-wrap; color: #b9c9df; font-size: .82rem; margin: .5rem 0 0; }
+    table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+    th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid #223047; font-variant-numeric: tabular-nums; }
+    th { color: #9fb4d0; font-weight: 600; }
+    .events { max-height: 300px; overflow: auto; font-size: .82rem; }
+    .event { padding: .4rem 0; border-bottom: 1px solid #223047; }
+    .event .time { color: #8fa6c4; margin-right: .5rem; }
+    .event .action { color: #8be9c0; font-weight: 700; }
+    .event .block { color: #ff9d9d; }
+    .muted { color: #8fa6c4; font-size: .85rem; }
     a { color: #8be9c0; }
+    svg { width: 100%; height: 90px; display: block; }
   </style>
 </head>
 <body>
-  <span class="badge">ALPHA · SHADOW FIRST</span>
-  <h1>Optinshandel1</h1>
-  <p>Deterministic options research, risk gate and shadow execution. No return is guaranteed.</p>
-  <div class="grid">
-    <div class="card"><h2>Systemstatus</h2><button id="refresh">Status laden</button><pre id="health">Noch nicht geladen</pre></div>
-    <div class="card"><h2>Sicherheitsgrenzen</h2><p>Risk-Gate ist fail-closed. Live-Orders benötigen separate Config- und Validierungsfreigabe.</p><a href="/metrics">Prometheus Metrics</a></div>
-    <div class="card"><h2>Research</h2><p>Backtest und Shadow über <code>python -m app</code>. Diese Seite ruft nur relative API-Endpunkte auf.</p></div>
+  <div class="top">
+    <div>
+      <span class="badge" id="mode-badge">ALPHA · SHADOW FIRST</span>
+      <h1>Optinshandel1 · Paper Dashboard</h1>
+      <p class="muted">Deterministische Options-Recherche, Risk-Gate und Paper-Execution. Keine Renditegarantie, keine Anlageberatung. Diese Seite nutzt ausschließlich relative API-Endpunkte.</p>
+    </div>
+    <div>
+      <button id="refresh">Status laden</button>
+      <button id="kill-activate" class="danger">Kill-Switch aktivieren</button>
+      <button id="kill-reset" class="ghost">Kill-Switch zurücksetzen</button>
+    </div>
   </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Systemstatus</h2>
+      <pre id="health">Noch nicht geladen</pre>
+    </div>
+    <div class="card">
+      <h2>Paper-Session</h2>
+      <div id="session-summary" class="muted">Noch nicht geladen</div>
+    </div>
+    <div class="card">
+      <h2>Sicherheitsgrenzen</h2>
+      <div class="row"><span class="label">Kill-Switch</span><span class="value" id="ks-state">?</span></div>
+      <div class="row"><span class="label">Risk-Gate</span><span class="value">fail-closed</span></div>
+      <div class="row"><span class="label">Margin</span><span class="value">Alpha max_loss-Näherung</span></div>
+      <div class="row"><span class="label">Live-Orders</span><span class="value">kein öffentlicher Endpunkt</span></div>
+      <p class="muted">Reset erfordert die exakte Bestätigung <code>MANUAL_RESET</code>. Alle Aktionen werden auditiert.</p>
+      <p><a href="/metrics">Prometheus Metrics</a> · <a href="/api/v1/audit/events">Audit-Events</a></p>
+    </div>
+    <div class="card wide">
+      <h2>Equity-Verlauf (Paper-Session, SVG-Sparkline)</h2>
+      <svg id="equity-sparkline" viewBox="0 0 600 90" preserveAspectRatio="none" aria-label="Equity-Verlauf"></svg>
+      <div id="equity-caption" class="muted">Keine Equity-Daten vorhanden.</div>
+    </div>
+    <div class="card wide">
+      <h2>Offene Positionen mit Mark-to-Market</h2>
+      <table>
+        <thead><tr><th>Intent</th><th>Strategie</th><th>Leg</th><th>Entry-CF</th><th>Mark</th><th>Unrealized P&amp;L</th><th>Status</th></tr></thead>
+        <tbody id="positions-body"><tr><td colspan="7" class="muted">Keine offene Position.</td></tr></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>Letzte Decisions / Events</h2>
+      <div id="events" class="events"><div class="muted">Noch nicht geladen.</div></div>
+    </div>
+    <div class="card">
+      <h2>Audit &amp; Kostenmodell</h2>
+      <div id="audit-info" class="muted">Noch nicht geladen.</div>
+      <pre id="audit-tail"></pre>
+    </div>
+  </div>
+
   <script>
-    document.getElementById('refresh').addEventListener('click', async () => {
-      const response = await fetch('/health');
-      document.getElementById('health').textContent = JSON.stringify(await response.json(), null, 2);
+    const $ = (id) => document.getElementById(id);
+    const node = (tag, text, cls) => {
+      const el = document.createElement(tag);
+      if (text !== undefined && text !== null) el.textContent = String(text);
+      if (cls) el.className = cls;
+      return el;
+    };
+    const row = (parent, label, value) => {
+      const line = node('div', null, 'row');
+      line.appendChild(node('span', label, 'label'));
+      line.appendChild(node('span', value, 'value'));
+      parent.appendChild(line);
+    };
+
+    function renderSparkline(points) {
+      const svg = $('equity-sparkline');
+      svg.replaceChildren();
+      if (!Array.isArray(points) || points.length < 2) {
+        $('equity-caption').textContent = 'Keine Equity-Daten vorhanden.';
+        return;
+      }
+      const values = points.map((p) => Number(p.equity));
+      const min = Math.min(...values);
+      const max = Math.max(...values);
+      const span = max - min || 1;
+      const coords = values.map((v, i) => {
+        const x = (i / (values.length - 1)) * 600;
+        const y = 82 - ((v - min) / span) * 70;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      });
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      line.setAttribute('points', coords.join(' '));
+      line.setAttribute('fill', 'none');
+      line.setAttribute('stroke', '#8be9c0');
+      line.setAttribute('stroke-width', '2');
+      svg.appendChild(line);
+      $('equity-caption').textContent =
+        `Start ${values[0].toFixed(2)} · Ende ${values[values.length - 1].toFixed(2)} · ${values.length} Punkte`;
+    }
+
+    function renderPositions(position) {
+      const body = $('positions-body');
+      body.replaceChildren();
+      if (!position) {
+        const tr = node('tr');
+        const td = node('td', 'Keine offene Position.', 'muted');
+        td.colSpan = 7;
+        tr.appendChild(td);
+        body.appendChild(tr);
+        return;
+      }
+      for (const leg of position.legs || []) {
+        const tr = node('tr');
+        tr.appendChild(node('td', position.intent_id));
+        tr.appendChild(node('td', position.strategy));
+        tr.appendChild(node('td', `${leg.action} ${leg.symbol} ×${leg.quantity} @${leg.limit_price}`));
+        tr.appendChild(node('td', position.entry_cash_flow));
+        tr.appendChild(node('td', leg.mark === null || leg.mark === undefined ? 'fehlt' : leg.mark));
+        tr.appendChild(node('td', position.unrealized_pnl));
+        tr.appendChild(node('td', position.marks_complete ? 'markiert' : 'unvollständige Quotes'));
+        body.appendChild(tr);
+      }
+    }
+
+    function renderEvents(events, audit) {
+      const container = $('events');
+      container.replaceChildren();
+      const all = [];
+      for (const ev of events || []) {
+        all.push({ time: ev.timestamp, action: ev.action, detail: ev.detail || ev.strategy_reason || '', status: ev.execution_status });
+      }
+      for (const ev of (audit || []).slice(-10).reverse()) {
+        all.push({ time: ev.timestamp, action: ev.event_type, detail: '', status: null });
+      }
+      if (!all.length) {
+        container.appendChild(node('div', 'Keine Events vorhanden.', 'muted'));
+        return;
+      }
+      for (const ev of all.slice(-25).reverse()) {
+        const line = node('div', null, 'event');
+        line.appendChild(node('span', ev.time, 'time'));
+        line.appendChild(node('span', ev.action, ev.status === 'REJECTED' ? 'action block' : 'action'));
+        if (ev.status) line.appendChild(node('span', ` [${ev.status}]`, 'muted'));
+        if (ev.detail) line.appendChild(node('div', ev.detail, 'muted'));
+        container.appendChild(line);
+      }
+    }
+
+    async function loadStatus() {
+      const [healthRes, sessionRes, ksRes, auditRes] = await Promise.all([
+        fetch('/health'),
+        fetch('/api/v1/paper/session'),
+        fetch('/api/v1/kill-switch'),
+        fetch('/api/v1/audit/events')
+      ]);
+      const health = await healthRes.json();
+      const session = await sessionRes.json();
+      const killSwitch = await ksRes.json();
+      const audit = await auditRes.json();
+
+      $('mode-badge').textContent = `ALPHA · ${health.execution_mode} · SHADOW FIRST`;
+      $('health').textContent = JSON.stringify(health, null, 2);
+      $('ks-state').textContent = killSwitch.active ? 'AKTIV' : 'inaktiv';
+      $('kill-activate').disabled = Boolean(killSwitch.active);
+      $('kill-reset').disabled = !killSwitch.active;
+
+      const summary = $('session-summary');
+      summary.replaceChildren();
+      if (session.status !== 'ok') {
+        summary.appendChild(node('div', session.message || session.error || 'Keine Session', 'muted'));
+        renderSparkline([]);
+        renderPositions(null);
+        renderEvents([], audit);
+        $('audit-info').textContent = `Audit-Events: ${audit.length}`;
+        $('audit-tail').textContent = '';
+        return;
+      }
+      row(summary, 'Strategie', session.strategy);
+      row(summary, 'Broker', session.broker_kind);
+      row(summary, 'Snapshot-Verarbeitung', session.snapshots_processed);
+      row(summary, 'Equity', session.equity);
+      row(summary, 'Realisiert / Unrealisiert', `${session.realized_pnl} / ${session.unrealized_pnl}`);
+      row(summary, 'Cash / Margin (Alpha)', `${session.cash} / ${session.margin_used}`);
+      row(summary, 'Kosten (Fee / Slippage)', `${session.fee_per_leg} / ${session.slippage_bps} bps`);
+      row(summary, 'Margin-Basis', session.margin_basis);
+
+      renderSparkline(session.equity_curve || []);
+      renderPositions(session.open_position);
+      renderEvents(session.events || [], audit);
+      $('audit-info').textContent =
+        `Audit-Events: ${audit.length} · Fees modelliert: ${session.fees_modeled} · Slippage modelliert: ${session.slippage_modeled}`;
+      $('audit-tail').textContent = JSON.stringify(audit.slice(-5), null, 2);
+    }
+
+    $('refresh').addEventListener('click', () => loadStatus().catch((e) => {
+      $('health').textContent = `Fehler beim Laden: ${e.message}`;
+    }));
+
+    $('kill-activate').addEventListener('click', async () => {
+      const reason = window.prompt('Grund für den Kill-Switch:', 'Dashboard Kill-Switch');
+      if (reason === null) return;
+      const res = await fetch('/api/v1/kill-switch/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reason || 'Dashboard Kill-Switch', actor: 'dashboard' })
+      });
+      $('health').textContent = `Kill-Switch: HTTP ${res.status}\n` + JSON.stringify(await res.json(), null, 2);
+      await loadStatus();
     });
+
+    $('kill-reset').addEventListener('click', async () => {
+      const confirmation = window.prompt('Bestätigung eingeben (MANUAL_RESET):');
+      if (confirmation === null) return;
+      const res = await fetch('/api/v1/kill-switch/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'Dashboard review complete', actor: 'dashboard', confirmation })
+      });
+      $('health').textContent = `Kill-Switch Reset: HTTP ${res.status}\n` + JSON.stringify(await res.json(), null, 2);
+      await loadStatus();
+    });
+
+    loadStatus().catch(() => { /* health card shows error on manual refresh */ });
   </script>
 </body>
 </html>

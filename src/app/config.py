@@ -4,7 +4,7 @@ from __future__ import annotations
 from decimal import Decimal
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.risk_gate.config import RiskConfig
@@ -26,6 +26,31 @@ class Settings(BaseSettings):
     account_id: str = "sandbox"
     data_adapter: str = "mock"
     broker_adapter: str = "mock"
+
+    # Vendor credentials are read from the environment/secret manager only.
+    # SecretStr masks them in repr() and str(); never log or serialize them.
+    polygon_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OPTINSHANDEL_POLYGON_API_KEY", "POLYGON_API_KEY"),
+    )
+    polygon_base_url: str = "https://api.polygon.io"
+    alpaca_paper_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OPTINSHANDEL_ALPACA_PAPER_API_KEY", "ALPACA_PAPER_API_KEY"),
+    )
+    alpaca_paper_api_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "OPTINSHANDEL_ALPACA_PAPER_API_SECRET", "ALPACA_PAPER_API_SECRET"
+        ),
+    )
+    # Hard paper-only allowlist; any live host is rejected by the broker adapter.
+    alpaca_paper_base_url: str = "https://paper-api.alpaca.markets"
+    vendor_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    vendor_max_retries: int = Field(default=3, ge=1, le=8)
+
+    # Read-only dashboard source for the persisted paper session state.
+    paper_state_path: str = "var/paper_state.json"
 
     live_approved: bool = False
     live_approval_reference: str | None = None
@@ -50,6 +75,19 @@ class Settings(BaseSettings):
     risk_max_regime_age_seconds: int = Field(default=900, ge=0)
     risk_kelly_fraction: Decimal = Field(default=Decimal("0.25"), gt=0, le=Decimal("1"))
     risk_max_kelly_fraction: Decimal = Field(default=Decimal("1"), gt=0, le=Decimal("1"))
+
+    def polygon_api_key_value(self) -> str | None:
+        return self.polygon_api_key.get_secret_value() if self.polygon_api_key else None
+
+    def alpaca_paper_api_key_value(self) -> str | None:
+        return self.alpaca_paper_api_key.get_secret_value() if self.alpaca_paper_api_key else None
+
+    def alpaca_paper_api_secret_value(self) -> str | None:
+        return (
+            self.alpaca_paper_api_secret.get_secret_value()
+            if self.alpaca_paper_api_secret
+            else None
+        )
 
     def risk_config(self) -> RiskConfig:
         return RiskConfig(

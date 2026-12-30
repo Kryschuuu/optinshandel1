@@ -1,6 +1,8 @@
 """FastAPI application and optional local dashboard."""
 from __future__ import annotations
 
+import json
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -11,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from app import __version__
 from app.audit_monitor import AuditLog, JsonlAuditLog
 from app.config import Settings
-from app.execution_engine import ExecutionEngine, SandboxBrokerAdapter
+from app.execution_engine import ExecutionEngine, create_broker_adapter
 from app.research_agent import ResearchAgent
 from app.risk_gate import KillSwitch, RiskGate
 from app.schemas import (
@@ -36,7 +38,10 @@ def create_app(
     audit = audit_log or JsonlAuditLog(settings.audit_path)
     kill_switch = KillSwitch()
     risk_gate = RiskGate(settings.risk_config(), kill_switch=kill_switch)
-    engine = ExecutionEngine(settings, risk_gate=risk_gate, broker=SandboxBrokerAdapter(), audit_log=audit)
+    # Explicit configuration only: 'mock'/'sandbox' keeps the in-memory broker;
+    # 'alpaca' requires paper keys and hard paper-host guards.
+    broker = create_broker_adapter(settings.broker_adapter, settings)
+    engine = ExecutionEngine(settings, risk_gate=risk_gate, broker=broker, audit_log=audit)
     research = ResearchAgent()
     counters = {"risk_allow": 0, "risk_block": 0, "shadow_reports": 0, "paper_reports": 0}
     counter_lock = Lock()
@@ -46,6 +51,7 @@ def create_app(
     application.state.risk_gate = risk_gate
     application.state.kill_switch = kill_switch
     application.state.execution_engine = engine
+    application.state.broker = broker
     application.state.counters = counters
 
     @application.get("/health")
@@ -155,6 +161,102 @@ def create_app(
     @application.get("/api/v1/audit/events")
     def audit_events() -> JSONResponse:
         return JSONResponse([event.model_dump(mode="json") for event in audit.list_events()])
+
+    @application.get("/api/v1/paper/session")
+    def paper_session_status() -> JSONResponse:
+        """Read-only view of the persisted paper session state (never mutates it)."""
+        state_path = Path(settings.paper_state_path)
+        if not state_path.is_file():
+            return JSONResponse(
+                {
+                    "status": "no_session",
+                    "state_path": str(state_path),
+                    "message": "Keine Paper-Session-State-Datei vorhanden.",
+                }
+            )
+        try:
+            raw = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return JSONResponse(
+                {
+                    "status": "error",
+                    "state_path": str(state_path),
+                    "error": f"STATE_UNREADABLE:{type(exc).__name__}",
+                }
+            )
+        if not isinstance(raw, dict) or raw.get("version") != 1:
+            return JSONResponse(
+                {
+                    "status": "error",
+                    "state_path": str(state_path),
+                    "error": "UNSUPPORTED_STATE_VERSION",
+                }
+            )
+        open_position = raw.get("open_position")
+        marks = raw.get("last_marks") or {}
+        position_view = None
+        if isinstance(open_position, dict):
+            intent = open_position.get("intent") or {}
+            position_view = {
+                "intent_id": intent.get("intent_id"),
+                "strategy": intent.get("strategy"),
+                "legs": [
+                    {
+                        "symbol": leg.get("option_symbol"),
+                        "action": leg.get("action"),
+                        "quantity": leg.get("quantity"),
+                        "limit_price": leg.get("limit_price"),
+                        "mark": marks.get(leg.get("option_symbol")),
+                    }
+                    for leg in intent.get("legs", [])
+                ],
+                "entry_time": open_position.get("entry_time"),
+                "entry_cash_flow": open_position.get("entry_cash_flow"),
+                "unrealized_pnl": raw.get("last_unrealized", "0"),
+                "marks_complete": raw.get("last_marks_complete", True),
+                "fees_to_exit": raw.get("last_fees_to_exit", "0"),
+                "slippage_to_exit": raw.get("last_slippage_to_exit", "0"),
+                "exit_broker_order_id": open_position.get("exit_broker_order_id"),
+            }
+        fee_per_leg = Decimal(str(raw.get("fee_per_leg", "0")))
+        slippage_bps = Decimal(str(raw.get("slippage_bps", "0")))
+        try:
+            equity = (
+                Decimal(str(raw.get("initial_equity", "0")))
+                + Decimal(str(raw.get("realized_pnl", "0")))
+                + Decimal(str(raw.get("last_unrealized", "0")))
+            )
+        except InvalidOperation:
+            equity = Decimal("0")
+        return JSONResponse(
+            {
+                "status": "ok",
+                "state_path": str(state_path),
+                "strategy": raw.get("strategy"),
+                "account_id": raw.get("account_id"),
+                "broker_kind": raw.get("broker_kind", "sandbox_in_memory"),
+                "snapshots_processed": len(raw.get("processed", [])),
+                "initial_equity": str(raw.get("initial_equity", "0")),
+                "realized_pnl": str(raw.get("realized_pnl", "0")),
+                "unrealized_pnl": str(raw.get("last_unrealized", "0")),
+                "equity": str(equity),
+                "cash": str(raw.get("cash", "0")),
+                "margin_used": str(
+                    (open_position or {}).get("intent", {}).get("max_loss", "0")
+                    if isinstance(open_position, dict)
+                    else "0"
+                ),
+                "margin_basis": "ALPHA_MAX_LOSS_APPROXIMATION",
+                "fee_per_leg": str(fee_per_leg),
+                "slippage_bps": str(slippage_bps),
+                "fees_modeled": fee_per_leg > 0,
+                "slippage_modeled": slippage_bps > 0,
+                "open_position": position_view,
+                "events": list(raw.get("events", []))[-25:],
+                "trades": list(raw.get("closed_trades", []))[-10:],
+                "equity_curve": raw.get("equity_curve", []),
+            }
+        )
 
     @application.get("/", response_class=HTMLResponse)
     def dashboard() -> str:
