@@ -21,8 +21,10 @@ from app.data_layer import (
     create_market_data_adapter,
 )
 from app.execution_engine import (
+    AlpacaOrderError,
     BrokerNotConfigured,
     BrokerPaperGuardError,
+    BrokerTimeout,
     create_broker_adapter,
 )
 from app.paper_session import PaperSession
@@ -114,6 +116,13 @@ def _decimal_arg(value: str, name: str, *, minimum: Decimal | None = None) -> De
 
 def _paper(args) -> None:
     settings = get_settings().model_copy(update={"broker_adapter": args.broker})
+    if args.broker != "sandbox" and args.feed == "mock" and not args.data:
+        # Refuse before any broker contact: the built-in demo has synthetic symbols.
+        raise ValueError(
+            "--broker alpaca needs real OCC option symbols: pass --data <snapshot file> "
+            "or --feed polygon. The built-in demo uses synthetic symbols that the broker "
+            "would reject."
+        )
     if args.feed == "polygon":
         as_of = _parse_iso(args.as_of) if args.as_of else datetime.now(UTC)
         adapter = create_market_data_adapter("polygon", settings=settings)
@@ -126,6 +135,16 @@ def _paper(args) -> None:
         snapshots = [snapshot]
     else:
         snapshots = _snapshots(args)
+    broker = create_broker_adapter(args.broker, settings)
+    if args.broker != "sandbox":
+        # Preflight (read-only GET /v2/account): auth, blocks and options permission.
+        summary = broker.check_account()  # type: ignore[attr-defined]
+        print(
+            "alpaca paper preflight ok: options_trading_level="
+            f"{summary['options_trading_level']} options_approved_level="
+            f"{summary['options_approved_level']}",
+            file=sys.stderr,
+        )
     audit = SQLiteAuditLog(args.audit)
     try:
         session = PaperSession(
@@ -136,7 +155,7 @@ def _paper(args) -> None:
             fee_per_leg=_decimal_arg(args.fee_per_leg, "--fee-per-leg", minimum=Decimal("0")),
             slippage_bps=_decimal_arg(args.slippage_bps, "--slippage-bps", minimum=Decimal("0")),
             settings=settings,
-            broker=create_broker_adapter(args.broker, settings),
+            broker=broker,
             audit_log=audit,
         )
         if args.state and not args.fresh and Path(args.state).is_file():
@@ -288,6 +307,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         AdapterNotConfigured,
         BrokerNotConfigured,
         BrokerPaperGuardError,
+        AlpacaOrderError,
+        BrokerTimeout,
         PolygonDataError,
         HttpError,
         HttpRetryableError,

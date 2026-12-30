@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import time
 import urllib.parse
 from collections.abc import Callable, Mapping
@@ -66,8 +67,58 @@ class BrokerPaperGuardError(RuntimeError):
     """Raised when a non-paper host, key or credential is configured."""
 
 
+OCC_OPTION_SYMBOL = re.compile(r"^[A-Z]{1,6}\d{6}[CP]\d{8}$")
+
+
 class AlpacaOrderError(RuntimeError):
-    """Broker rejected the request; never includes credentials."""
+    """Broker rejected or could not serve the request.
+
+    Never includes credentials or the vendor's free-text message.  ``error_code``
+    is a short stable code (e.g. ``ALPACA_HTTP_403_40310000``) that the
+    ExecutionEngine copies into the ExecutionReport so the cause is visible.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        vendor_code: int | None = None,
+        code: str | None = None,
+    ) -> None:
+        self.status_code = status_code
+        self.vendor_code = vendor_code
+        if code is None and status_code is not None:
+            code = f"ALPACA_HTTP_{status_code}" + (f"_{vendor_code}" if vendor_code else "")
+        self.error_code = code or "ALPACA_ERROR"
+        super().__init__(message)
+
+
+class BrokerInstrumentError(ValueError):
+    """Order refused locally before any HTTP call (invalid instrument or quantity)."""
+
+    error_code = "INVALID_OPTION_SYMBOL"
+
+
+def _validate_instrument(intent: TradeIntent) -> None:
+    """Refuse non-OCC symbols and non-integral contract counts before sending anything.
+
+    The built-in demo snapshots use synthetic symbols (e.g. ``ABC_20260821_P100``)
+    that a real broker cannot accept; they must never reach an external account.
+    """
+    if not intent.legs:
+        raise BrokerInstrumentError("Order has no legs")
+    for leg in intent.legs:
+        symbol = leg.option_symbol
+        if not OCC_OPTION_SYMBOL.match(symbol):
+            shown = symbol[:40]
+            raise BrokerInstrumentError(
+                f"Leg symbol {shown!r} is not an OCC option symbol (expected e.g. "
+                "ABC260220P00100000). The built-in demo uses synthetic symbols; pass "
+                "--data with real OCC symbols or use --feed polygon."
+            )
+        if leg.quantity != leg.quantity.to_integral_value() or leg.quantity <= 0:
+            raise BrokerInstrumentError("Option contract quantity must be a positive whole number")
 
 
 def _decimal(value: Any, field: str) -> Decimal:
@@ -92,6 +143,18 @@ def _parse_timestamp(value: Any, field: str) -> datetime:
     if parsed.tzinfo is None:
         raise AlpacaOrderError(f"Alpaca paper response timestamp '{field}' has no timezone")
     return parsed
+
+
+def _hint(status_code: int) -> str:
+    """Actionable, secret-free hint for the most common paper-account failures."""
+    if status_code in (401, 403):
+        return (
+            ". Check that the paper key/secret belong to the paper account (paper host only) "
+            "and that options trading is enabled (Account > Configure)."
+        )
+    if status_code == 422:
+        return ". Order rejected by validation: check OCC symbol, whole contracts, day/gtc, limit price."
+    return ""
 
 
 def _net_limit_price(intent: TradeIntent) -> str:
@@ -221,8 +284,14 @@ class AlpacaPaperBrokerAdapter:
         except HttpRetryableError as exc:
             raise BrokerTimeout(str(exc), order_id=ambiguous_order_id) from exc
         except HttpError as exc:
-            # Body can echo request parameters; only report status and structured code.
-            raise AlpacaOrderError(f"Alpaca paper API returned HTTP {exc.status_code}") from exc
+            # Only status and numeric vendor code are reported; never the body text.
+            raise AlpacaOrderError(
+                f"Alpaca paper API returned HTTP {exc.status_code}"
+                + (f" (vendor code {exc.vendor_code})" if exc.vendor_code else "")
+                + _hint(exc.status_code),
+                status_code=exc.status_code,
+                vendor_code=exc.vendor_code,
+            ) from exc
         if response.status_code == 204 or not response.text:
             return {}
         payload = response.json()
@@ -382,9 +451,39 @@ class AlpacaPaperBrokerAdapter:
             self._client_ids[client_id] = order_id
         return result.model_copy(deep=True)
 
+    def check_account(self) -> dict[str, Any]:
+        """Read-only preflight: authentication, account blocks and options permission.
+
+        Raises ``AlpacaOrderError`` when the account cannot trade, so a session can
+        fail before any order is built.  An absent options field is reported as
+        ``None`` (unknown), not as a failure.
+        """
+        payload = self._request("GET", "/v2/account")
+        summary = {
+            "status": payload.get("status"),
+            "trading_blocked": bool(payload.get("trading_blocked")),
+            "account_blocked": bool(payload.get("account_blocked")),
+            "options_approved_level": payload.get("options_approved_level"),
+            "options_trading_level": payload.get("options_trading_level"),
+        }
+        if summary["trading_blocked"] or summary["account_blocked"]:
+            raise AlpacaOrderError(
+                "Alpaca paper account is blocked (trading_blocked/account_blocked).",
+                code="ALPACA_ACCOUNT_BLOCKED",
+            )
+        level = summary["options_trading_level"]
+        if level is not None and str(level) == "0":
+            raise AlpacaOrderError(
+                "Options trading is disabled on the Alpaca paper account. Enable it under "
+                "Account > Configure in the Alpaca paper dashboard.",
+                code="ALPACA_OPTIONS_DISABLED",
+            )
+        return summary
+
     def submit_order(
         self, intent: TradeIntent, idempotency_key: str, timeout_seconds: float = 5.0
     ) -> BrokerOrderResult:
+        _validate_instrument(intent)
         client_order_id = self.client_order_id(idempotency_key)
         existing = self._get_by_client_id(client_order_id)
         if existing is not None:
@@ -455,6 +554,7 @@ class AlpacaPaperBrokerAdapter:
         """Replace a working limit order with a new limit price (never a market order)."""
         if intent.order_type != OrderType.LIMIT:
             raise ValueError("Alpaca paper repricing accepts limit orders only")
+        _validate_instrument(intent)
         payload = self._resolve_order(order_id)
         broker_id = str(payload["id"])
         current = STATUS_MAP.get(str(payload.get("status") or "").lower())

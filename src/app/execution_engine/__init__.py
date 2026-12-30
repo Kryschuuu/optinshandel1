@@ -1,5 +1,7 @@
 from app.execution_engine.alpaca_paper import (
+    AlpacaOrderError,
     AlpacaPaperBrokerAdapter,
+    BrokerInstrumentError,
     BrokerPaperGuardError,
 )
 from app.execution_engine.broker import (
@@ -18,7 +20,9 @@ from app.execution_engine.gtc import ProfitTargetPlanner
 from app.execution_engine.schemas import BrokerOrderResult
 
 __all__ = [
+    "AlpacaOrderError",
     "AlpacaPaperBrokerAdapter",
+    "BrokerInstrumentError",
     "BrokerAdapter",
     "BrokerNotConfigured",
     "BrokerOrderResult",
