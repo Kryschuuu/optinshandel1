@@ -1,0 +1,79 @@
+"""Environment configuration with a deliberately conservative default."""
+from __future__ import annotations
+
+from decimal import Decimal
+from functools import lru_cache
+
+from pydantic import AliasChoices, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.risk_gate.config import RiskConfig
+from app.schemas import ExecutionMode
+
+
+class Settings(BaseSettings):
+    """Flat settings make .env and container configuration easy to audit."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="OPTINSHANDEL_", env_file=".env", extra="ignore", case_sensitive=False
+    )
+
+    environment: str = "alpha"
+    execution_mode: ExecutionMode = Field(
+        default=ExecutionMode.SHADOW_PAPER,
+        validation_alias=AliasChoices("OPTINSHANDEL_EXECUTION_MODE", "EXECUTION_MODE"),
+    )
+    account_id: str = "sandbox"
+    data_adapter: str = "mock"
+    broker_adapter: str = "mock"
+
+    live_approved: bool = False
+    live_approval_reference: str | None = None
+    live_max_notional: Decimal = Field(default=Decimal("1000"), ge=0)
+
+    api_host: str = "0.0.0.0"
+    api_port: int = Field(default=8000, ge=1, le=65535)
+    audit_path: str = "var/audit/events.jsonl"
+
+    risk_max_risk_per_trade_pct: Decimal = Field(default=Decimal("0.05"), gt=0, le=Decimal("0.10"))
+    risk_max_working_capital_pct: Decimal = Field(
+        default=Decimal("0.50"), gt=0, le=Decimal("1")
+    )
+    risk_min_cash_buffer_pct: Decimal = Field(default=Decimal("0.10"), ge=0, le=Decimal("1"))
+    risk_max_daily_loss_pct: Decimal = Field(default=Decimal("0.03"), gt=0, le=Decimal("1"))
+    risk_max_drawdown_pct: Decimal = Field(default=Decimal("0.10"), gt=0, le=Decimal("1"))
+    risk_max_spread_pct: Decimal = Field(default=Decimal("0.10"), gt=0, le=Decimal("1"))
+    risk_min_volume: int = Field(default=10, ge=0)
+    risk_min_open_interest: int = Field(default=20, ge=0)
+    risk_earnings_block_window_days: int = Field(default=7, ge=0)
+    risk_earnings_blackout_days: int = Field(default=1, ge=0)
+    risk_max_regime_age_seconds: int = Field(default=900, ge=0)
+    risk_kelly_fraction: Decimal = Field(default=Decimal("0.25"), gt=0, le=Decimal("1"))
+    risk_max_kelly_fraction: Decimal = Field(default=Decimal("1"), gt=0, le=Decimal("1"))
+
+    def risk_config(self) -> RiskConfig:
+        return RiskConfig(
+            max_risk_per_trade_pct=self.risk_max_risk_per_trade_pct,
+            max_working_capital_pct=self.risk_max_working_capital_pct,
+            min_cash_buffer_pct=self.risk_min_cash_buffer_pct,
+            max_daily_loss_pct=self.risk_max_daily_loss_pct,
+            max_drawdown_pct=self.risk_max_drawdown_pct,
+            max_spread_pct=self.risk_max_spread_pct,
+            min_volume=self.risk_min_volume,
+            min_open_interest=self.risk_min_open_interest,
+            earnings_block_window_days=self.risk_earnings_block_window_days,
+            earnings_blackout_days=self.risk_earnings_blackout_days,
+            max_regime_age_seconds=self.risk_max_regime_age_seconds,
+            kelly_fraction=self.risk_kelly_fraction,
+            max_kelly_fraction=self.risk_max_kelly_fraction,
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+def reload_settings() -> Settings:
+    get_settings.cache_clear()
+    return get_settings()
