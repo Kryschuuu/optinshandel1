@@ -46,13 +46,13 @@ python -m app shadow --strategy amp122 --output var/shadow.json
 python -m app worker --strategy playbook3535
 ```
 
-Ohne `--data` wird `app.backtest.demo.make_demo_snapshots()` verwendet. Für eigene Daten:
+Ohne `--data` wird `app.backtest.demo.make_demo_snapshots()` verwendet. `examples/my_snapshots.json` ist ein synthetisches Beispiel (keine Marktdaten) über 2026-01-15 bis 2026-07-30 und kann direkt verwendet oder durch eine eigene Datei ersetzt werden:
 
 ```bash
 python -m app backtest --data examples/my_snapshots.json --strategy playbook3535
 ```
 
-Das JSON-Format ist `{"snapshots": [...]}` oder eine Liste von `MarketSnapshot`-Objekten. Alle Datetimes müssen Zeitzonen enthalten; Geldwerte werden als `Decimal` verarbeitet.
+Das JSON-Format ist `{"snapshots": [...]}` oder eine Liste von `MarketSnapshot`-Objekten. Alle Datetimes müssen Zeitzonen enthalten; Geldwerte werden als `Decimal` verarbeitet. Details und die Beispieldatei: [examples/README.md](examples/README.md).
 
 ### Chronologischer Out-of-Sample-Split
 

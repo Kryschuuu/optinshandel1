@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -57,6 +58,37 @@ def test_snapshot_loader_roundtrip(tmp_path):
     path = tmp_path / "snapshots.json"
     path.write_text('{"snapshots": []}', encoding="utf-8")
     assert load_snapshots(path) == []
+
+
+def test_snapshot_loader_missing_file_is_actionable(tmp_path):
+    missing = tmp_path / "does_not_exist.json"
+    with pytest.raises(FileNotFoundError, match="Snapshot file not found"):
+        load_snapshots(missing)
+
+
+def test_snapshot_loader_invalid_json_is_actionable(tmp_path):
+    path = tmp_path / "broken.json"
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        load_snapshots(path)
+
+
+def test_snapshot_loader_invalid_payload_is_actionable(tmp_path):
+    path = tmp_path / "invalid.json"
+    path.write_text('[{"symbol": 1}]', encoding="utf-8")
+    with pytest.raises(ValueError, match="failed validation"):
+        load_snapshots(path)
+
+
+def test_bundled_example_snapshots_span_documented_split():
+    path = Path(__file__).resolve().parents[1] / "examples" / "my_snapshots.json"
+    snapshots = load_snapshots(path)
+    assert len(snapshots) == 8
+    assert snapshots[0].as_of < snapshots[-1].as_of
+    # The README OOS split (train-end 2026-06-30, test-start 2026-07-01) must
+    # leave snapshots on both sides so the documented command can succeed.
+    assert any(item.as_of.date().isoformat() <= "2026-06-30" for item in snapshots)
+    assert any(item.as_of.date().isoformat() >= "2026-07-01" for item in snapshots)
 
 
 def test_anti_overfitting_guard_requires_chronology_stress_and_oos():

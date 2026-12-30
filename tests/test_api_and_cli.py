@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -56,6 +57,51 @@ def test_cli_backtest_and_shadow_write_json(tmp_path, capsys):
 
 
 def test_cli_demo_runs_both_strategies(capsys):
-    main(["demo"])
+    assert main(["demo"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert set(payload) == {"amp122", "playbook3535"}
+
+
+def test_cli_missing_data_file_fails_without_traceback(tmp_path, capsys):
+    missing = tmp_path / "missing.json"
+    exit_code = main(["backtest", "--data", str(missing), "--strategy", "playbook3535"])
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.out == ""
+    assert captured.err.count("\n") == 1
+    assert captured.err.startswith("error: Snapshot file not found:")
+    assert "Traceback" not in captured.err
+
+
+def test_cli_invalid_out_of_sample_args_fail_without_traceback(capsys):
+    exit_code = main(["backtest", "--out-of-sample", "--strategy", "playbook3535"])
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "--out-of-sample requires --train-end" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_cli_bundled_example_backtest_oos_and_stress(capsys):
+    example = str(Path(__file__).resolve().parents[1] / "examples" / "my_snapshots.json")
+
+    assert main(["backtest", "--data", example, "--strategy", "playbook3535"]) == 0
+    plain = json.loads(capsys.readouterr().out)
+    assert plain["total_trades"] >= 1
+    assert plain["metadata"]["risk_blocks"] == []
+
+    assert main([
+        "backtest", "--data", example, "--strategy", "playbook3535",
+        "--out-of-sample", "--train-end", "2026-06-30T23:59:59Z",
+        "--test-start", "2026-07-01T00:00:00Z",
+    ]) == 0
+    split = json.loads(capsys.readouterr().out)
+    assert split["train"]["total_trades"] >= 1
+    assert split["test"]["total_trades"] >= 1
+
+    assert main([
+        "backtest", "--data", example, "--strategy", "playbook3535",
+        "--stress-test", "--stress-scenario", "crash", "--stress-shock-pct", "0.05",
+    ]) == 0
+    stressed = json.loads(capsys.readouterr().out)
+    assert stressed["metadata"]["stress_scenario"] == "CRASH"
+    assert stressed["net_pnl"] < plain["net_pnl"]
