@@ -31,7 +31,7 @@ Ohne `--data` verwendet die CLI deterministische Demo-Snapshots. Diese sind synt
 ### Out-of-Sample
 
 ```bash
-python -m app backtest --data my_snapshots.json \
+python -m app backtest --data examples/my_snapshots.json \
   --out-of-sample --train-end 2026-06-30T23:59:59Z \
   --test-start 2026-07-01T00:00:00Z
 ```
@@ -41,10 +41,10 @@ Train und Test sind disjunkt und chronologisch. Beide Läufe starten unabhängig
 ### Stress
 
 ```bash
-python -m app backtest --data my_snapshots.json \
+python -m app backtest --data examples/my_snapshots.json \
   --stress-test --stress-scenario crash --stress-shock-pct 0.05
 
-python -m app backtest --data my_snapshots.json \
+python -m app backtest --data examples/my_snapshots.json \
   --stress-test --stress-scenario spike --stress-shock-pct 0.001
 ```
 
