@@ -30,6 +30,16 @@ Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/)
 
 ### Fixed
 
+- **Alpaca-Diagnose (kein Handel trotz Key)**: Ursachen waren (1) synthetische Demo-Symbole (`ABC_20260821_P100`) wurden an Alpaca gesendet, (2) HTTP-Status und numerischer Alpaca-Code (z. B. `40310000`) gingen verloren, (3) fehlgeschlagene Snapshots (`ERROR`) wurden als verarbeitet markiert und beim Resume übersprungen, (4) Netzwerkfehler erzeugten Tracebacks.
+- Lokale Symbolprüfung vor jedem HTTP-Call (`INVALID_OPTION_SYMBOL`): nur OCC-Format `^[A-Z]{1,6}\d{6}[CP]\d{8}$`, ganzzahlige Kontrakte. Demo-Snapshots werden für `--broker alpaca` abgelehnt, bevor ein Netzwerkzugriff stattfindet.
+- Fehlercodes sichtbar: `AlpacaOrderError` trägt `error_code` (`ALPACA_HTTP_<status>[_<vendor_code>]`, `ALPACA_OPTIONS_DISABLED`, `ALPACA_ACCOUNT_BLOCKED`), HTTP-Status und numerischen Vendor-Code (`HttpError.vendor_code`, nur numerisch, nie Freitext). Event-Details enden mit `Reason: <code>`.
+- Fehlerhafte Snapshots (`ERROR`, `REJECTED`) werden nicht mehr in `_processed_keys` aufgenommen; ein erneuter Lauf verarbeitet sie erneut. Die Equity-Kurve wird nur bei Erfolg fortgeschrieben.
+- Preflight vor der Session (`check_account()`: `GET /v2/account`, Blocks, `options_trading_level == 0` → klare Meldung).
+- `load_state_file` verweigert State eines anderen `broker_kind` (kein Vermischen von Sandbox- und Alpaca-State).
+- `--broker alpaca` ohne `--data` bzw. `--feed polygon` endet mit Exit 1 vor jedem Netzwerkzugriff.
+- Ein Testfall nutzt `get_settings()`-Cache-Reset (`tests/conftest.py`), damit env-abhängige Tests isoliert laufen.
+- Neue Tests: `tests/test_alpaca_diagnostics.py` (12 Tests: Demo-Refusal, Fehlercode-Sichtbarkeit, Retry ohne Duplikat, State-Resume, Preflight, CLI). Suite: 150 passed, 2 skipped (Live-Smoke ohne Keys).
+
 - CLI meldet fehlende Keys, Live-Endpunkte, Vendor-Fehler und ungültige Kostenwerte als einzeilige `error:`-Meldung mit Exit 1 statt Traceback.
 
 ### Security

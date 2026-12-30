@@ -285,6 +285,8 @@ Marktdaten und Broker sind Protocols, keine erfundenen SDK-Aufrufe:
 
 Für Mock-/Shadow-Läufe sind keine API-Keys erforderlich. Für spätere Adapter werden die jeweiligen Vendor-Schlüssel ausschließlich über den Secret Manager der Deployment-Umgebung bereitgestellt (beispielsweise `FLASHALPHA_API_KEY`, `POLYGON_API_KEY`, `THETADATA_API_KEY` oder `CBOE_API_KEY`). Broker-Zugänge werden erst nach einer expliziten Adapter-Implementierung und Freigabe konfiguriert. Schlüssel niemals in `.env`-Commits, Logs, Snapshot-Dateien, URLs oder Chat schreiben.
 
+**Alpaca-Diagnose:** Mit `--broker alpaca` läuft vor der Session ein Preflight (`GET /v2/account`). Ist das Konto gesperrt oder hat keine Options-Berechtigung (`options_trading_level == 0`), bricht der Lauf mit einer einzeiligen Meldung ab. Orders benötigen echte OCC-Symbole (z. B. `AAPL260821P00100000`), daher ist `--data` mit echten Snapshots Pflicht (Demo-Daten werden abgelehnt). Abgelehnte Orders zeigen `Reason: <code>` im Event (z. B. `ALPACA_HTTP_422_40310000`). Fehlgeschlagene Snapshots werden beim Resume erneut versucht. Ohne Netzwerkzugriff lässt sich das Verhalten nur mit Fakes prüfen; die echte Paper-Antwort bitte mit eigenem Key lokal verifizieren.
+
 Der Alpaca-Paper-Adapter ist technisch paper-only: Host muss exakt `paper-api.alpaca.markets` sein (https), Keys müssen `PK` tragen, `paper_mode=True`; Live-Endpunkte und Live-Keys werden abgelehnt (Test `tests/test_alpaca_paper.py`). Idempotency-Key → stabile `client_order_id` (`opt1-…`), Timeout → `BrokerTimeout` mit Client-ID für Cancel, Reprice → `BrokerRepriceRequired` bei Ablehnung.
 
 ## 9. Paper → Shadow → Tiny-Live-Gate

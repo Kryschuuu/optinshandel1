@@ -128,3 +128,13 @@ def research_context(account: AccountState, regime: MarketRegime, quote: OptionQ
         risk_budget=Decimal("20000"),
         base_quantity=Decimal("1"),
     )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_settings_cache():
+    """get_settings() is process-cached; reset it so env-driven tests stay independent."""
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()

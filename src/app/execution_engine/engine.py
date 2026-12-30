@@ -29,6 +29,12 @@ from app.schemas import (
 from app.utils import utc_now
 
 
+def _error_code(exc: Exception) -> str:
+    """Short, secret-free cause for the report: broker code if provided, else class name."""
+    code = getattr(exc, "error_code", None)
+    return str(code) if code else type(exc).__name__
+
+
 class ExecutionEngine:
     def __init__(
         self,
@@ -125,7 +131,7 @@ class ExecutionEngine:
                 return self._from_broker(report, result, intent)
             except Exception as reprice_exc:
                 return self._finish(
-                    report, ExecutionStatus.ERROR, error=f"REPRICE_FAILED:{type(reprice_exc).__name__}",
+                    report, ExecutionStatus.ERROR, error=f"REPRICE_FAILED:{_error_code(reprice_exc)}",
                     event_type="execution.error",
                 )
         except BrokerTimeout as exc:
@@ -139,7 +145,7 @@ class ExecutionEngine:
             )
         except Exception as exc:
             return self._finish(
-                report, ExecutionStatus.ERROR, error=f"BROKER_ERROR:{type(exc).__name__}",
+                report, ExecutionStatus.ERROR, error=f"BROKER_ERROR:{_error_code(exc)}",
                 event_type="execution.error",
             )
 
@@ -307,7 +313,7 @@ class ExecutionEngine:
             return self._finish(
                 report,
                 ExecutionStatus.ERROR,
-                error=f"BROKER_ERROR:{type(exc).__name__}",
+                error=f"BROKER_ERROR:{_error_code(exc)}",
                 event_type="execution.error",
             )
 

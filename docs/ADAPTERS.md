@@ -112,3 +112,24 @@ Ein Agent oder ein Mode-Override kann diese Gates nicht ersetzen. Tiny-Live und 
 ## Alerts und Audit
 
 `AuditLog` kann durch JSONL, SQLite, Memory oder einen Postgres-Adapter implementiert werden. LoggingAlertSink und WebhookAlertSink sind vorhanden; ZeroMQ/WebSocket sind Extensions. Alert-Fehler verändern nicht nachträglich einen Order-Result, werden aber als Fehler zurückgemeldet.
+
+## Alpaca Paper: Diagnose und Fehlercodes (0.1.0-alpha.2)
+
+Ablauf eines Laufs mit `--broker alpaca --data <echte Snapshots>`:
+
+1. **Argument-Prüfung (lokal, kein Netzwerk):** Demo-Daten und fehlendes `--data`/`--feed polygon` werden mit Exit 1 abgelehnt.
+2. **Preflight:** `GET /v2/account`. Gesperrtes Konto (`ALPACA_ACCOUNT_BLOCKED`) oder `options_trading_level == 0` (`ALPACA_OPTIONS_DISABLED`) → Abbruch vor der Session.
+3. **Symbolprüfung vor jedem Order-Call:** OCC-Format, ganzzahlige Kontrakte. Verstoß → `INVALID_OPTION_SYMBOL` (lokal, kein HTTP).
+4. **Order:** Ablehnung → `AlpacaOrderError(error_code, status_code, vendor_code)`; Event-Detail endet mit `Reason: <code>`.
+
+| Code | Bedeutung | Typische Abhilfe |
+|---|---|---|
+| `INVALID_OPTION_SYMBOL` | Symbol nicht OCC-konform | Echte Snapshots mit OCC-Symbolen verwenden |
+| `ALPACA_OPTIONS_DISABLED` | Options-Level 0 | Im Paper-Konto Options-Trading aktivieren |
+| `ALPACA_ACCOUNT_BLOCKED` | Konto gesperrt | Alpaca-Paper-Konto prüfen |
+| `ALPACA_HTTP_422_40310000` | Options nicht erlaubt (Vendor-Code) | Konto-Berechtigung prüfen |
+| `ALPACA_HTTP_<status>[_<vendor_code>]` | Sonstige Ablehnung | Vendor-Code und Doku nachschlagen |
+
+Retry-Verhalten: `ERROR`/`REJECTED`-Snapshots gelten nicht als verarbeitet und werden beim nächsten Lauf erneut versucht. Ein State mit anderem `broker_kind` wird verweigert.
+
+Grenzen: Die Sandbox hat keinen Zugang zu `paper-api.alpaca.markets`. Die Fehlerpfade sind mit Fakes getestet; das echte Verhalten (insbesondere ob Options-Level im Account-Endpunkt erscheint) ist ausstehend und muss mit eigenem Paper-Key verifiziert werden.

@@ -293,6 +293,11 @@ def _close_valuation(
     return _CostedCashFlow(gross - fees, complete, fees, slippage_cost, marks)
 
 
+def _reason(report: ExecutionReport) -> str:
+    """Append the broker/risk reason (secret-free code) to an event detail."""
+    return f" Reason: {report.error}." if report.error else ""
+
+
 class PaperSession:
     """Stateful paper session: step snapshots, persist, resume."""
 
@@ -497,11 +502,15 @@ class PaperSession:
             if self._peak_equity > 0
             else Decimal("0")
         )
+        self._events.append(event)
+        if event.execution_status == ExecutionStatus.ERROR.value:
+            # Broker/transport failure: nothing was booked. Leave the snapshot
+            # retryable so a later resume re-attempts it (stable idempotency key).
+            return event
+        self._processed_keys.add(key)
         self._equity_curve.append(
             EquityPoint(timestamp=snapshot.as_of, equity=equity_now, drawdown_pct=drawdown)
         )
-        self._processed_keys.add(key)
-        self._events.append(event)
         return event
 
     def _context(self, snapshot: MarketSnapshot) -> StrategyContext:
@@ -615,6 +624,7 @@ class PaperSession:
         event.detail = (
             f"Profit target reached: close cost {close_cost} <= target {target_cost}; "
             f"{action_label} (status {report.status.value})."
+            + _reason(report)
         )
         if report.status == ExecutionStatus.FILLED:
             exit_valuation = _close_valuation(
@@ -704,6 +714,7 @@ class PaperSession:
         event.detail = (
             f"Entry submitted (status {report.status.value})"
             + (" after same-snapshot exit." if exited_today else ".")
+            + _reason(report)
         )
         if report.status == ExecutionStatus.FILLED:
             entry = _entry_valuation(
@@ -911,6 +922,11 @@ class PaperSession:
             state_slippage = Decimal(str(data.get("slippage_bps", "0")))
         except (InvalidOperation, TypeError, ValueError) as exc:
             raise ValueError(f"Paper state cost parameters are invalid: {exc}") from exc
+        if data.get("broker_kind", "sandbox_in_memory") != self.broker_kind:
+            raise ValueError(
+                f"Paper state was recorded with broker {data.get('broker_kind')!r}, "
+                f"not {self.broker_kind!r}; use --fresh or the same --broker."
+            )
         if state_fees != self.fee_per_leg or state_slippage != self.slippage_bps:
             raise ValueError(
                 "Paper state cost model differs from this session "

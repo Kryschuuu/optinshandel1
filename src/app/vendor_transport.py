@@ -21,10 +21,16 @@ from typing import Any, Protocol
 
 
 class HttpError(RuntimeError):
-    """Non-retryable HTTP/vendor error (the message never contains secrets)."""
+    """Non-retryable HTTP/vendor error (the message never contains secrets).
 
-    def __init__(self, status_code: int, message: str) -> None:
+    ``vendor_code`` is the numeric error code some vendors put in the JSON body
+    (Alpaca: ``{"code": 40310000, ...}``).  Only that integer is kept; the free-text
+    vendor message is never copied into errors, logs or audit events.
+    """
+
+    def __init__(self, status_code: int, message: str, vendor_code: int | None = None) -> None:
         self.status_code = status_code
+        self.vendor_code = vendor_code
         super().__init__(message)
 
 
@@ -99,10 +105,29 @@ class UrllibHttpTransport:
                     text=response.read().decode("utf-8"),
                 )
         except urllib.error.HTTPError as exc:
-            # Read only the status code; vendor bodies can echo back request parameters.
-            return HttpResponse(status_code=exc.code, text="")
+            # The body is read only to extract a numeric vendor error code in
+            # request_with_retry; it is bounded in size and never logged.
+            try:
+                text = exc.read(4096).decode("utf-8", errors="replace")
+            except OSError:
+                text = ""
+            return HttpResponse(status_code=exc.code, text=text)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise HttpRetryableError(f"Vendor transport failure: {type(exc).__name__}") from exc
+
+
+def _vendor_code(text: str) -> int | None:
+    """Extract only an integer ``code`` from a JSON error body; ignore everything else."""
+    if not text:
+        return None
+    try:
+        payload = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    code = payload.get("code") if isinstance(payload, Mapping) else None
+    if isinstance(code, bool) or not isinstance(code, int):
+        return None
+    return code
 
 
 def request_with_retry(
@@ -137,6 +162,8 @@ def request_with_retry(
             sleep(backoff_seconds * (2**attempt))
             continue
         if response.status_code >= 400:
-            raise HttpError(response.status_code, "Vendor rejected the request")
+            raise HttpError(
+                response.status_code, "Vendor rejected the request", _vendor_code(response.text)
+            )
         return response
     raise HttpRetryableError("Exhausted vendor retries")
