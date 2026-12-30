@@ -52,6 +52,14 @@ ResearchAgent kann Regime klasifizieren, ResearchTools/MCP-Clients aufrufen und 
 - `TINY_LIVE` und `LIVE` verlangen exakt den konfigurierten Modus, Config-Freigabe, deterministischen Validierungs-Receipt, Non-Paper-Broker und Notional-Cap.
 - `BrokerAdapter` definiert submit/get/cancel/reprice. `SandboxBrokerAdapter` ist paper-only.
 - `ProfitTargetPlanner` erzeugt GTC-Exit-Intents aus expliziten Referenzpreisen.
+- `AlpacaPaperBrokerAdapter` (`alpaca_paper.py`): paper-only REST-Adapter mit hartem Host-/Key-Riegel, stabiler `client_order_id`, Reconcile über Order-ID/Client-ID, Reprice per PATCH (Ersatzorder-ID). `create_broker_adapter` (`factory.py`) wählt explizit `sandbox` (Default) oder `alpaca`.
+- `ExecutionEngine.reprice` (PAPER-only) geht durch RiskGate und Audit; der Kill-Switch blockiert auch diesen Pfad.
+
+### data_layer (Marktdaten)
+
+- `MockMarketDataAdapter` (Default) und `PolygonMarketDataAdapter` (`polygon.py`): Vendor-Mapping gegen aufgezeichnete Antworten, Point-in-time-Filter, Decimal aus Strings, Pagination nur auf dem konfigurierten Host.
+- `vendor_transport.py`: injizierbarer HTTP-Transport (Stdlib), Timeouts, Retries mit Backoff, Cross-Host-Redirect-Schutz. Alle Vendor-Zugriffe laufen hier durch; Tests verwenden Fakes.
+- `factory.py`: `create_market_data_adapter(name)`; reservierte Namen werfen `AdapterNotConfigured`/`UnconfiguredMarketDataAdapter` mit actionable Hinweis.
 
 ### audit_monitor
 
@@ -73,4 +81,4 @@ JSONL wird bei jedem Append geflusht und optional fsync'ed. Beim Start und vor A
 
 ## Extension Points
 
-FlashAlpha, ORATS, Polygon, ThetaData, CBOE, Tradier, tastytrade, Interactive Brokers, TradeStation und Schwab sind bewusst nur benannte Extensions. Ein echter Adapter implementiert die protocols, validiert point-in-time und Credentials und wird explizit ausgewählt. Es werden keine erfundenen SDK-Methoden aufgerufen.
+Implementiert (alpha.2): Marktdaten `polygon` (REST), Broker `alpaca` (Alpaca Paper REST). Reserviert, nicht implementiert: FlashAlpha, ORATS, ThetaData, CBOE (Marktdaten); IBKR Paper (ib_async), Tradier, tastytrade, TradeStation und Schwab (Broker). Ein weiterer Adapter implementiert das jeweilige Protocol, validiert point-in-time und Credentials und wird explizit in der Factory ausgewählt. Live-Broker sind **nicht** implementiert; der Paper-Adapter kann keine Live-Endpunkte erreichen.

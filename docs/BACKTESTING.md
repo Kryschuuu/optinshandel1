@@ -72,7 +72,18 @@ Die Paper-Session (`PaperSession`) verarbeitet Snapshots chronologisch einzeln: 
 
 Der Zustand (Cash, realisierte/unrealisierte P&L, offene Position, geschlossene Trades, Equity-Kurve, verarbeitete Snapshots) wird als JSON in `--state` persistiert; ein erneuter Lauf setzt die Session fort und überspringt bereits verarbeitete Snapshots. `--fresh` ignoriert einen vorhandenen State, `--state ''` deaktiviert die Persistenz. Sämtliche Execution-Events werden zusätzlich in das SQLite-Audit-Log (`--audit`) geschrieben; schlägt das Audit fehl, wird — wie in der ExecutionEngine — keine Order an den Broker übergeben.
 
-Ehrliche Grenzen der Alpha-Paper-Session: Fills erfolgen sofort zum Limit-Preis; Fees, Slippage, Partial Fills und Margin werden **nicht** modelliert (realisierte P&L ist brutto). Der Sandbox-Broker hält Orders nur im Speicher; es gibt noch keinen Adapter für den Paper-Handel eines echten Brokers und keinen Live-Datenfeed (nur Demo-, Mock- oder `--data`-Snapshots). Die TUI (`app tui`, braucht `pip install -e '.[tui]'`) steuert dieselbe Session interaktiv: `s` Step, `p` Play/Pause, `r` Reset, `k` Kill-Switch, `q` Quit.
+Kostenmodell der Paper-Session (identisch zum Backtester): `--fee-per-leg` wird je Leg auf Entry **und** Exit abgezogen; `--slippage-bps` verschlechtert Entry (SELL zu niedrigerem, BUY zu höherem Preis) und Exit auf die Referenzpreise. Die Defaults sind `0`. Im Sandbox-Broker sind Fills idealisiert zum Limit; die Slippage wird deshalb auf die Limit-Preise angewendet. Mit einem externen Paper-Broker zählen die realen Fills, und die realisierte Slippage ist Limit minus Fill.
+
+Handrechnung (Beispiel `examples/my_snapshots.json`, Entry Bid 1.80, Exit Ask 0.44, 100 Multiplikator):
+
+| Lauf | Entry-CF | Exit-CF | Realisiert | Fees | Slippage-Kosten |
+|---|---|---|---|---|---|
+| ohne Kosten | 180.00 | −44.00 | 136.00 | 0 | 0 |
+| `--fee-per-leg 1` | 179.00 | −45.00 | 134.00 | 2.00 | 0 |
+| `--slippage-bps 100` | 178.20 | −44.44 | 133.76 | 0 | 2.24 |
+| beides | 177.20 | −45.44 | 131.76 | 2.00 | 2.24 |
+
+Die Werte stehen als Tests in `tests/test_paper_costs.py`. Margin (`margin_used`) ist die Summe der `max_loss` offener Positionen (`margin_basis=ALPHA_MAX_LOSS_APPROXIMATION`), **keine** SPAN-/Portfolio-Margin. Partial Fills werden nicht modelliert. Der Sandbox-Broker hält Orders nur im Speicher. Mit `--broker alpaca` (Alpaca Paper, Keys aus der Umgebung) und `--feed polygon` (Polygon REST, `POLYGON_API_KEY`) laufen echte Paper-Kurse und Paper-Orders; beides ist opt-in und ohne Keys fail-closed (siehe [ADAPTERS](ADAPTERS.md)). Die TUI (`app tui`, braucht `pip install -e '.[tui]'`) steuert dieselbe Session interaktiv: `s` Step, `p` Play/Pause, `r` Reset, `k` Kill-Switch, `q` Quit.
 
 ## Forschung-Guardrails
 

@@ -1,0 +1,36 @@
+{
+  "status": "OK",
+  "request_id": "recorded-chain-page-2",
+  "results": [
+    {
+      "details": {
+        "ticker": "ABC260220P00110000",
+        "contract_type": "put",
+        "expiration_date": "2026-02-20",
+        "strike_price": 110,
+        "shares_per_contract": 100
+      },
+      "last_quote": {
+        "bid": 5.05,
+        "ask": 5.45,
+        "last_updated": 1768478405000000000
+      },
+      "day": {"volume": 10},
+      "greeks": {"delta": -0.55},
+      "open_interest": 40
+    },
+    {
+      "details": {
+        "ticker": "ABC260220C00100000",
+        "contract_type": "call",
+        "expiration_date": "2026-02-20",
+        "strike_price": 100,
+        "shares_per_contract": 100
+      },
+      "last_quote": {
+        "ask": 2.50
+      },
+      "day": {"volume": 20}
+    }
+  ]
+}

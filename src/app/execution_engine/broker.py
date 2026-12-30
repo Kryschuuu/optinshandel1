@@ -38,6 +38,9 @@ class SandboxBrokerAdapter:
     """Deterministic in-memory broker; it can never send a live order."""
 
     paper_mode = True
+    # Repricing in the sandbox cancels and resubmits a new limit ticket; there is
+    # no working GTC order at an external broker to modify in place.
+    supports_reprice = False
 
     def __init__(self, *, auto_fill: bool = True) -> None:
         self.auto_fill = auto_fill

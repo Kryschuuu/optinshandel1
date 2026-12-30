@@ -1,0 +1,33 @@
+{
+  "id": "order-alpaca-002",
+  "client_order_id": "opt1-recorded-mleg",
+  "qty": "1",
+  "filled_qty": "1",
+  "type": "limit",
+  "limit_price": "-0.85",
+  "filled_avg_price": "-0.85",
+  "time_in_force": "day",
+  "order_class": "mleg",
+  "status": "filled",
+  "submitted_at": "2026-01-15T12:00:00Z",
+  "filled_at": "2026-01-15T12:00:02Z",
+  "updated_at": "2026-01-15T12:00:02Z",
+  "legs": [
+    {
+      "symbol": "ABC260220P00095000",
+      "side": "buy",
+      "ratio_qty": "1",
+      "filled_qty": "1",
+      "filled_avg_price": "1.12",
+      "position_intent": "buy_to_open"
+    },
+    {
+      "symbol": "ABC260220P00110000",
+      "side": "sell",
+      "ratio_qty": "1",
+      "filled_qty": "1",
+      "filled_avg_price": "5.45",
+      "position_intent": "sell_to_open"
+    }
+  ]
+}

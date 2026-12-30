@@ -1,6 +1,6 @@
 # Optinshandel1 — Alpha Options Research & Execution
 
-**Version:** `0.1.0-alpha.1`
+**Version:** `0.1.0-alpha.2`
 
 **Status:** Alpha / Research & Sandbox
 
@@ -82,7 +82,7 @@ Der Stresstest verändert die bereits simulierten Trade-Outcomes: `crash` subtra
 
 ## 2. Paper-Session und TUI
 
-Die Paper-Session spielt Snapshots Schritt für Schritt durch Strategie, Risk-Gate und den Sandbox-Broker (In-Memory, Fills sofort zum Limit-Preis, **ohne Fees/Slippage-Modellierung**). Sie ist resumbar: Der Zustand (offene Position, Trades, Cash, Equity) wird in eine JSON-Datei geschrieben; ein erneuter Lauf mit denselben Daten setzt die Session fort, ohne Snapshots doppelt zu verarbeiten. Alle Entscheidungen landen zusätzlich im SQLite-Audit-Log.
+Die Paper-Session spielt Snapshots Schritt für Schritt durch Strategie, Risk-Gate und einen Paper-Broker. Standard ist der Sandbox-Broker (In-Memory, ohne Keys). Mit `--broker alpaca` (opt-in, siehe Abschnitt 8) gehen Orders an die **Alpaca-Paper-API** (`paper-api.alpaca.markets`, nur `PK`-Keys). Kosten sind konfigurierbar: `--fee-per-leg` (Fee je Leg auf Entry und Exit, Default `0`) und `--slippage-bps` (adverse Slippage, Default `0`); Defaults `0` entsprechen dem bisherigen, kostenfreien Verhalten. Die Session ist resumbar: Der Zustand (offene Position, Trades, Cash, Equity) wird in eine JSON-Datei geschrieben; ein erneuter Lauf mit denselben Daten setzt die Session fort, ohne Snapshots doppelt zu verarbeiten. Alle Entscheidungen landen zusätzlich im SQLite-Audit-Log.
 
 ```bash
 python -m app paper --strategy playbook3535 \
@@ -90,7 +90,15 @@ python -m app paper --strategy playbook3535 \
   --state var/paper_state.json --audit var/audit/paper.sqlite3
 
 python -m app paper --strategy playbook3535 --fresh   # State ignorieren, neu starten
+
+# Kosten-Modell (Defaults 0): 1.00 je Leg und 100 bps adverse Slippage
+python -m app paper --strategy playbook3535 --data examples/my_snapshots.json \
+  --fee-per-leg 1 --slippage-bps 100 --fresh
+# Broker wählen (Default sandbox; alpaca braucht ALPACA_PAPER_API_KEY/_SECRET)
+python -m app paper --broker sandbox --data examples/my_snapshots.json --fresh
 ```
+
+Handrechnung für das Beispiel (1 Put, Entry Bid 1.80, Exit Ask 0.44, 100 Shares je Kontrakt): ohne Kosten realisiert **136.00**; mit `--fee-per-leg 1` **134.00** (2 Fees); mit `--slippage-bps 100` **133.76** (Entry 1.782 → 178.20, Exit 0.4444 → 44.44; Slippage-Kosten 2.24); mit beidem **131.76**. Der Report setzt `fees_modeled`/`slippage_modeled` entsprechend der tatsächlich aktiven Kosten.
 
 Semantik wie im Backtester: maximal eine offene Campaign; Positionen mit Profit-Target (`playbook3535`: 65 %) werden geschlossen, sobald die Schlusskurse das Ziel erreichen (Rückkauf zum Ask). Die TUI zeigt dieselbe Session interaktiv (Step `s`, Play/Pause `p`, Reset `r`, Kill-Switch `k`, Quit `q`) und braucht das optionale Extra:
 
@@ -99,7 +107,7 @@ pip install -e '.[tui]'
 python -m app tui --strategy playbook3535 --data examples/my_snapshots.json
 ```
 
-**Grenzen der Alpha-Version:** Es gibt noch **keinen** echten Datenfeed (nur Mock/Demo/Datei) und **keinen** Paper-Broker eines Brokers (z. B. IBKR/Alpaca) — der Sandbox-Broker ist flüchtig und idealisiert. Ein API-Endpunkt `POST /api/v1/execution/paper` existiert, antwortet aber nur dann mit Fills, wenn der Server mit `EXECUTION_MODE=PAPER` gestartet wurde (fail-closed, sonst `MODE_NOT_ENABLED_IN_CONFIG`).
+**Grenzen der Alpha-Version:** Der Standardlauf nutzt Mock-/Demo-/Dateidaten und den flüchtigen Sandbox-Broker (Fills idealisiert zum Limit; Kosten werden dort über `--fee-per-leg`/`--slippage-bps` modelliert). Echte Daten (`--feed polygon`) und echte Paper-Orders (`--broker alpaca`) sind **opt-in** und erfordern Keys. `margin_used` ist eine Alpha-Näherung (Summe `max_loss` offener Positionen), kein SPAN-/Portfolio-Margin. Ein API-Endpunkt `POST /api/v1/execution/paper` existiert, antwortet aber nur dann mit Fills, wenn der Server mit `EXECUTION_MODE=PAPER` gestartet wurde (fail-closed, sonst `MODE_NOT_ENABLED_IN_CONFIG`).
 
 ## 3. API und Dashboard
 
@@ -108,7 +116,8 @@ python -m app serve
 # oder: uvicorn app.api.main:app --host 0.0.0.0 --port 8000
 ```
 
-- `/` — minimales Dashboard; verwendet nur relative URLs.
+- `/` — Dashboard (Session-Status, offene Positionen mit Mark-to-Market, Events/Audit, Equity-Sparkline, Kill-Switch mit `MANUAL_RESET`-Bestätigung); verwendet nur relative URLs und keine externen JS-Abhängigkeiten.
+- `GET /api/v1/paper/session` — read-only Status der persistierten Paper-Session (aus `OPTINSHANDEL_PAPER_STATE_PATH`); verändert keinen State.
 - `/health` — Version, Modus, Audit- und Kill-Switch-Status.
 - `/health/ready` — nicht bereit, wenn Audit ungültig oder Kill-Switch aktiv ist.
 - `/metrics` — Prometheus-Textformat.
@@ -253,6 +262,17 @@ Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-/Marg
 
 ## 8. Adapter und Credentials
 
+Alpha-Stand (`0.1.0-alpha.2`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
+
+| Kategorie | Name | Aktivierung | Keys (nur Umgebung) |
+|---|---|---|---|
+| Marktdaten | `mock` (Default) | `OPTINSHANDEL_DATA_ADAPTER=mock` | keine |
+| Marktdaten | `polygon` | `OPTINSHANDEL_DATA_ADAPTER=polygon` bzw. `--feed polygon` | `POLYGON_API_KEY` |
+| Broker | `sandbox` / `mock` (Default) | `OPTINSHANDEL_BROKER_ADAPTER=sandbox` | keine |
+| Broker | `alpaca` (Alpaca Paper) | `OPTINSHANDEL_BROKER_ADAPTER=alpaca` bzw. `--broker alpaca` | `ALPACA_PAPER_API_KEY` (`PK`-Prefix), `ALPACA_PAPER_API_SECRET` |
+
+Details: [docs/ADAPTERS.md](docs/ADAPTERS.md). Alle Vendor-Zugriffe laufen über einen injizierbaren Transport; Tests nutzen Fixtures/Fakes und **kein Netzwerk**. Live-Smoke-Tests sind opt-in (`make smoke-polygon`, `make smoke-alpaca-paper`), lesen nur und werden ohne Keys übersprungen.
+
 Marktdaten und Broker sind Protocols, keine erfundenen SDK-Aufrufe:
 
 - Marktdaten-Erweiterungspunkte: FlashAlpha, ORATS, Polygon, ThetaData, CBOE.
@@ -265,7 +285,7 @@ Marktdaten und Broker sind Protocols, keine erfundenen SDK-Aufrufe:
 
 Für Mock-/Shadow-Läufe sind keine API-Keys erforderlich. Für spätere Adapter werden die jeweiligen Vendor-Schlüssel ausschließlich über den Secret Manager der Deployment-Umgebung bereitgestellt (beispielsweise `FLASHALPHA_API_KEY`, `POLYGON_API_KEY`, `THETADATA_API_KEY` oder `CBOE_API_KEY`). Broker-Zugänge werden erst nach einer expliziten Adapter-Implementierung und Freigabe konfiguriert. Schlüssel niemals in `.env`-Commits, Logs, Snapshot-Dateien, URLs oder Chat schreiben.
 
-Broker-Protokoll: `submit_order`, `get_order`, `cancel_order`, `reprice_order`, `paper_mode`; Idempotency-Key, Limit-/Single-Ticket-Intent, Timeout und Reconciliation sind im Engine-Vertrag vorgesehen. Details: [docs/ADAPTERS.md](docs/ADAPTERS.md).
+Der Alpaca-Paper-Adapter ist technisch paper-only: Host muss exakt `paper-api.alpaca.markets` sein (https), Keys müssen `PK` tragen, `paper_mode=True`; Live-Endpunkte und Live-Keys werden abgelehnt (Test `tests/test_alpaca_paper.py`). Idempotency-Key → stabile `client_order_id` (`opt1-…`), Timeout → `BrokerTimeout` mit Client-ID für Cancel, Reprice → `BrokerRepriceRequired` bei Ablehnung.
 
 ## 9. Paper → Shadow → Tiny-Live-Gate
 
@@ -283,9 +303,12 @@ Auch nach bestandenem Gate bleibt jedes Order durch das Risk-Gate abhängig. Ein
 ## 10. Tests, Docker und Betrieb
 
 ```bash
-pytest                         # Unit-/IntegrationTests
+pytest                         # Unit-/IntegrationTests (offline, ohne Keys)
 ruff check src tests          # statische Checks
 python -m app demo            # deterministischer Smoke-Lauf
+
+make smoke-polygon            # opt-in, read-only; ohne POLYGON_API_KEY+OPTINSHANDEL_LIVE_SMOKE=1 wird übersprungen
+make smoke-alpaca-paper       # opt-in, read-only Auth-Check; platziert keine Order
 
 # Docker (nach cp .env.example .env)
 docker compose up --build
@@ -308,4 +331,4 @@ Weitere Dokumente:
 
 ## 11. Version und Lizenz
 
-Alpha `0.1.0-alpha.1`, initialer strukturierter Release-Stand am 2026-12-30. Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.
+Alpha `0.1.0-alpha.2` (Paper-Trading-Stufe: Polygon-Datenfeed, Alpaca-Paper-Broker, Kosten-/Margin-Modell, Dashboard). Vorheriger Stand `0.1.0-alpha.1`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.

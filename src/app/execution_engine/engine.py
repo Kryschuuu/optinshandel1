@@ -213,6 +213,104 @@ class ExecutionEngine:
                 report.error = f"AUDIT_FAILED_AFTER_EVENT:{type(exc).__name__}"
         return report
 
+    def reprice(
+        self,
+        order_id: str,
+        intent: TradeIntent,
+        context: RiskContext,
+        *,
+        mode: ExecutionMode = ExecutionMode.PAPER,
+    ) -> ExecutionReport:
+        """Reprice a working PAPER order (used for GTC exits) through risk + audit.
+
+        This path is deliberately PAPER-only: it never bypasses ``RiskGate``
+        (including the global kill switch) and never authorizes TINY_LIVE/LIVE.
+        If the broker refuses replacement, ``BrokerRepriceRequired`` is reported
+        so the caller can fall back to a fresh limit intent.
+        """
+        selected_mode = mode or self.settings.execution_mode
+        now = self.clock()
+        report = ExecutionReport(
+            report_id="report-" + uuid.uuid4().hex,
+            intent_id=intent.intent_id,
+            idempotency_key=intent.idempotency_key,
+            mode=selected_mode,
+            status=ExecutionStatus.PENDING,
+            created_at=now,
+            updated_at=now,
+        )
+        self._intents[intent.intent_id] = intent
+        if (
+            selected_mode != ExecutionMode.PAPER
+            or self.settings.execution_mode != ExecutionMode.PAPER
+        ):
+            return self._finish(
+                report,
+                ExecutionStatus.REJECTED,
+                error="REPRICE_REQUIRES_PAPER_MODE",
+                event_type="execution.rejected",
+            )
+        if not self.broker.paper_mode:
+            return self._finish(
+                report,
+                ExecutionStatus.REJECTED,
+                error="PAPER_MODE_REQUIRES_PAPER_BROKER",
+                event_type="execution.rejected",
+            )
+        decision = self.risk_gate.evaluate(intent, context)
+        report.metadata["risk_decision"] = decision.model_dump(mode="json")
+        if not decision.allowed:
+            return self._finish(
+                report,
+                ExecutionStatus.REJECTED,
+                error="RISK_BLOCKED: " + ",".join(reason.code for reason in decision.reasons),
+                event_type="execution.risk_blocked",
+            )
+        try:
+            self.audit_log.append(
+                "execution.reprice_authorized",
+                {
+                    "mode": selected_mode.value,
+                    "replaces_order_id": order_id,
+                    "risk_decision": decision.model_dump(mode="json"),
+                },
+                intent_id=intent.intent_id,
+                timestamp=now,
+            )
+        except Exception as exc:
+            return self._finish(
+                report,
+                ExecutionStatus.REJECTED,
+                error=f"AUDIT_UNAVAILABLE:{type(exc).__name__}",
+                event_type="execution.audit_failed",
+            )
+        try:
+            result = self.broker.reprice_order(order_id, intent)
+            return self._from_broker(report, result, intent)
+        except BrokerRepriceRequired as exc:
+            return self._finish(
+                report,
+                ExecutionStatus.ERROR,
+                error=f"REPRICE_REQUIRED:{type(exc).__name__}",
+                event_type="execution.reprice_required",
+            )
+        except BrokerTimeout as exc:
+            if exc.order_id:
+                try:
+                    self.broker.cancel_order(exc.order_id)
+                except Exception:
+                    pass
+            return self._finish(
+                report, ExecutionStatus.ERROR, error="BROKER_TIMEOUT", event_type="execution.timeout"
+            )
+        except Exception as exc:
+            return self._finish(
+                report,
+                ExecutionStatus.ERROR,
+                error=f"BROKER_ERROR:{type(exc).__name__}",
+                event_type="execution.error",
+            )
+
     def reconcile(self, report: ExecutionReport) -> ExecutionReport:
         if not report.broker_order_id:
             report.reconciled = True

@@ -13,11 +13,12 @@ Start: `python -m app serve` oder `uvicorn app.api.main:app --host 0.0.0.0 --por
 | POST | `/api/v1/risk/evaluate` | RiskDecision, keine Order |
 | POST | `/api/v1/execution/shadow` | erzwingt Shadow-Report |
 | POST | `/api/v1/execution/paper` | Paper-Report über Sandbox-Broker; nur mit `EXECUTION_MODE=PAPER` ausführbar, sonst `REJECTED`/`MODE_NOT_ENABLED_IN_CONFIG` |
+| GET | `/api/v1/paper/session` | read-only Status der persistierten Paper-Session (Equity, P&L, Kosten-Flags, offene Position mit Mark, letzte Events/Trades, Equity-Kurve); verändert keinen State; `status=no_session` ohne State-Datei |
 | GET | `/api/v1/audit/events` | Audit-Events |
 | GET | `/api/v1/kill-switch` | Kill-Switch-Status |
 | POST | `/api/v1/kill-switch/activate` | globale Blockade aktivieren |
 | POST | `/api/v1/kill-switch/reset` | manueller Reset mit Bestätigung |
-| GET | `/` | Dashboard |
+| GET | `/` | Dashboard (nur relative URLs; Kill-Switch-Buttons mit `MANUAL_RESET`) |
 
 ## Risk-/Shadow-Request
 
@@ -48,6 +49,21 @@ Reset:
 
 Ohne exakte Bestätigung liefert der Reset `409`. Aktivierung und Reset werden auditiert.
 
+## Paper-Session-Status
+
+`GET /api/v1/paper/session` liest `OPTINSHANDEL_PAPER_STATE_PATH` (Default `var/paper_state.json`), das `python -m app paper` schreibt. Antwort-Status:
+
+- `ok` — Session vorhanden; Felder u. a. `equity`, `realized_pnl`, `unrealized_pnl`, `margin_used` (Alpha-Näherung), `fees_modeled`, `slippage_modeled`, `open_position` (Legs mit Mark), `events`, `trades`, `equity_curve`.
+- `no_session` — keine State-Datei.
+- `error` — State nicht lesbar oder unbekannte Version (`STATE_UNREADABLE:<Typ>`, `UNSUPPORTED_STATE_VERSION`); kein Traceback.
+
+Der Endpunkt ist rein lesend und führt keine Orders aus.
+
 ## Sicherheit
 
-Die Alpha-API hat keine eingebaute Authentifizierung. Betrieb muss ein authentifizierendes Gateway, Netzwerkkontrollen, Rate Limits und Secrets-Management vorsehen. Es gibt keinen öffentlichen Live-Order-Endpunkt. Das Dashboard verwendet relative URLs und keine localhost-/127.0.0.1-Browser-Calls.
+**Alpha-Sicherheitshinweis (verbindlich):**
+
+- Die Alpha-API hat **keine eingebaute Authentifizierung und keine Autorisierung**. Betrieb nur hinter einem authentifizierenden Gateway bzw. in einem abgeschotteten Netz mit Netzwerkkontrollen, Rate Limits und Secrets-Management. Nicht direkt ins Internet exponieren.
+- Es gibt **keine öffentliche Live-Order-Funktion**. Orders entstehen nur über den konfigurierten Paper-Pfad (`EXECUTION_MODE=PAPER` mit Sandbox- oder Alpaca-Paper-Broker) oder über die Live-Gates, die unverändert bleiben (`live_approved`, `live_approval_reference`, deterministischer LiveValidation-Validator, Notional-Cap, Non-Paper-Broker).
+- Der Kill-Switch-Button und die Endpunkte `kill-switch/activate` bzw. `reset` sind für Operatoren gedacht; ohne Gateway-Auth kann jeder Erreichbare den Kill-Switch betätigen. Der Reset verlangt die exakte Bestätigung `MANUAL_RESET` (sonst `409`). Alle Aktionen werden auditiert.
+- Das Dashboard verwendet nur relative URLs, lädt keine externen Skripte und ruft keine `localhost`-/`127.0.0.1`-Adressen im Browser auf.

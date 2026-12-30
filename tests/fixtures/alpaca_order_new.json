@@ -1,0 +1,14 @@
+{
+  "id": "order-alpaca-001",
+  "client_order_id": "opt1-recorded-client-id",
+  "symbol": "ABC260220P00100000",
+  "qty": "1",
+  "side": "sell",
+  "type": "limit",
+  "limit_price": "1.80",
+  "time_in_force": "gtc",
+  "order_class": "simple",
+  "status": "new",
+  "submitted_at": "2026-01-15T12:00:00Z",
+  "updated_at": "2026-01-15T12:00:00Z"
+}

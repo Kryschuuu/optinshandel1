@@ -4,8 +4,8 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
-from datetime import datetime
-from decimal import Decimal
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from app.audit_monitor.sqlite import SQLiteAuditLog
@@ -15,9 +15,20 @@ from app.backtest.loader import load_snapshots
 from app.backtest.shadow import ShadowRunner
 from app.backtest.suite import BacktestSuite
 from app.config import get_settings
+from app.data_layer import (
+    AdapterNotConfigured,
+    PolygonDataError,
+    create_market_data_adapter,
+)
+from app.execution_engine import (
+    BrokerNotConfigured,
+    BrokerPaperGuardError,
+    create_broker_adapter,
+)
 from app.paper_session import PaperSession
 from app.strategies.factory import STRATEGY_NAMES, create_strategy
 from app.utils import json_dumps
+from app.vendor_transport import HttpError, HttpRetryableError
 
 
 def _snapshots(args):
@@ -91,15 +102,41 @@ def _shadow(args) -> None:
     _write_result(result, args.output)
 
 
+def _decimal_arg(value: str, name: str, *, minimum: Decimal | None = None) -> Decimal:
+    try:
+        number = Decimal(value)
+    except InvalidOperation as exc:
+        raise ValueError(f"Invalid {name}: {value!r} is not a decimal number") from exc
+    if not number.is_finite() or (minimum is not None and number < minimum):
+        raise ValueError(f"Invalid {name}: must be a finite number >= {minimum}")
+    return number
+
+
 def _paper(args) -> None:
-    snapshots = _snapshots(args)
+    settings = get_settings().model_copy(update={"broker_adapter": args.broker})
+    if args.feed == "polygon":
+        as_of = _parse_iso(args.as_of) if args.as_of else datetime.now(UTC)
+        adapter = create_market_data_adapter("polygon", settings=settings)
+        snapshot = adapter.get_snapshot(args.symbol.strip().upper(), as_of)
+        if snapshot is None:
+            raise ValueError(
+                f"Polygon returned no point-in-time snapshot for {args.symbol.upper()} "
+                f"at {as_of.isoformat()}"
+            )
+        snapshots = [snapshot]
+    else:
+        snapshots = _snapshots(args)
     audit = SQLiteAuditLog(args.audit)
     try:
         session = PaperSession(
             create_strategy(args.strategy),
-            initial_equity=Decimal(args.initial_equity),
-            risk_budget=Decimal(args.risk_budget),
-            base_quantity=Decimal(args.base_quantity),
+            initial_equity=_decimal_arg(args.initial_equity, "--initial-equity"),
+            risk_budget=_decimal_arg(args.risk_budget, "--risk-budget"),
+            base_quantity=_decimal_arg(args.base_quantity, "--base-quantity"),
+            fee_per_leg=_decimal_arg(args.fee_per_leg, "--fee-per-leg", minimum=Decimal("0")),
+            slippage_bps=_decimal_arg(args.slippage_bps, "--slippage-bps", minimum=Decimal("0")),
+            settings=settings,
+            broker=create_broker_adapter(args.broker, settings),
             audit_log=audit,
         )
         if args.state and not args.fresh and Path(args.state).is_file():
@@ -193,13 +230,29 @@ def build_parser() -> argparse.ArgumentParser:
     worker.add_argument("--output")
     worker.set_defaults(func=_shadow)
     paper = subparsers.add_parser(
-        "paper", help="Run a resumable paper session (sandbox broker, SQLite audit)"
+        "paper", help="Run a resumable paper session (sandbox default, SQLite audit)"
     )
     paper.add_argument("--strategy", choices=STRATEGY_NAMES, default="playbook3535")
     paper.add_argument("--data", help="JSON snapshot file; default is the deterministic demo")
     paper.add_argument("--initial-equity", default="1000000")
     paper.add_argument("--risk-budget", default="20000")
     paper.add_argument("--base-quantity", default="1")
+    paper.add_argument(
+        "--broker",
+        choices=("sandbox", "alpaca"),
+        default="sandbox",
+        help="Paper broker adapter (default sandbox; 'alpaca' requires paper keys)",
+    )
+    paper.add_argument("--fee-per-leg", default="0", help="Per-leg fee on entry and exit")
+    paper.add_argument("--slippage-bps", default="0", help="Adverse slippage in basis points")
+    paper.add_argument(
+        "--feed",
+        choices=("mock", "polygon"),
+        default="mock",
+        help="Opt-in real market data feed ('polygon' requires POLYGON_API_KEY)",
+    )
+    paper.add_argument("--symbol", default="AAPL", help="Underlying symbol for --feed polygon")
+    paper.add_argument("--as-of", help="Point-in-time ISO datetime for --feed polygon (default now)")
     paper.add_argument(
         "--state",
         default="var/paper_state.json",
@@ -228,9 +281,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         args.func(args)
-    except (OSError, ValueError) as exc:
-        # Expected input/data problems (missing file, bad JSON, invalid split, ...)
-        # are reported as a one-line error instead of a traceback.
+    except (
+        OSError,
+        ValueError,
+        InvalidOperation,
+        AdapterNotConfigured,
+        BrokerNotConfigured,
+        BrokerPaperGuardError,
+        PolygonDataError,
+        HttpError,
+        HttpRetryableError,
+    ) as exc:
+        # Expected input/config/vendor problems (missing file, bad JSON, missing
+        # keys, live endpoint refused, vendor outage, ...) are reported as a
+        # one-line error instead of a traceback.
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0
