@@ -38,7 +38,7 @@ def create_app(
     risk_gate = RiskGate(settings.risk_config(), kill_switch=kill_switch)
     engine = ExecutionEngine(settings, risk_gate=risk_gate, broker=SandboxBrokerAdapter(), audit_log=audit)
     research = ResearchAgent()
-    counters = {"risk_allow": 0, "risk_block": 0, "shadow_reports": 0}
+    counters = {"risk_allow": 0, "risk_block": 0, "shadow_reports": 0, "paper_reports": 0}
     counter_lock = Lock()
     application = FastAPI(title="Optinshandel1 Alpha", version=__version__)
     application.state.settings = settings
@@ -86,6 +86,8 @@ def create_app(
                 f"optinshandel_risk_decisions_total{{decision=\"BLOCK\"}} {values['risk_block']}",
                 "# TYPE optinshandel_shadow_reports_total counter",
                 f"optinshandel_shadow_reports_total {values['shadow_reports']}",
+                "# TYPE optinshandel_paper_reports_total counter",
+                f"optinshandel_paper_reports_total {values['paper_reports']}",
                 "# TYPE optinshandel_kill_switch gauge",
                 f"optinshandel_kill_switch {1 if kill_switch.active else 0}",
                 "",
@@ -110,6 +112,17 @@ def create_app(
         report = engine.execute(request.intent, request.context, mode=ExecutionMode.SHADOW_PAPER)
         with counter_lock:
             counters["shadow_reports"] += 1
+        return _json(report)
+
+    @application.post("/api/v1/execution/paper")
+    def paper(request: ExecutionRequest) -> JSONResponse:
+        from app.schemas import ExecutionMode
+
+        # Fail-closed by design: the engine rejects PAPER unless the server
+        # itself is configured with EXECUTION_MODE=PAPER (sandbox broker only).
+        report = engine.execute(request.intent, request.context, mode=ExecutionMode.PAPER)
+        with counter_lock:
+            counters["paper_reports"] += 1
         return _json(report)
 
     @application.get("/api/v1/kill-switch")

@@ -58,6 +58,22 @@ python -m app shadow --strategy amp122 --output var/shadow.json
 
 Shadow führt Strategie und Risk-Gate aus, erzeugt aber nur `ExecutionReport(status=SHADOW)`. Der Broker wird nicht aufgerufen. `python -m app worker` bietet denselben Fluss als Batch-Worker.
 
+## Paper-Session
+
+```bash
+python -m app paper --strategy playbook3535 \
+  --data examples/my_snapshots.json \
+  --state var/paper_state.json --audit var/audit/paper.sqlite3
+
+python -m app tui --strategy playbook3535 --data examples/my_snapshots.json
+```
+
+Die Paper-Session (`PaperSession`) verarbeitet Snapshots chronologisch einzeln: Strategie-Entscheidung → Risk-Gate → Sandbox-Broker (`SandboxBrokerAdapter`, `mode=PAPER`). Maximal eine Position ist gleichzeitig offen (wie im Backtester). Positionen mit `profit_target_pct` werden geschlossen, sobald der Rückkauf zum aktuellen Ask (bzw. Verkauf zum Bid) das Ziel erreicht — bei `playbook3535` (65 %) kostet der Close dann höchstens 35 % des Entry-Credits. Danach darf im selben Snapshot eine neue Position eröffnet werden.
+
+Der Zustand (Cash, realisierte/unrealisierte P&L, offene Position, geschlossene Trades, Equity-Kurve, verarbeitete Snapshots) wird als JSON in `--state` persistiert; ein erneuter Lauf setzt die Session fort und überspringt bereits verarbeitete Snapshots. `--fresh` ignoriert einen vorhandenen State, `--state ''` deaktiviert die Persistenz. Sämtliche Execution-Events werden zusätzlich in das SQLite-Audit-Log (`--audit`) geschrieben; schlägt das Audit fehl, wird — wie in der ExecutionEngine — keine Order an den Broker übergeben.
+
+Ehrliche Grenzen der Alpha-Paper-Session: Fills erfolgen sofort zum Limit-Preis; Fees, Slippage, Partial Fills und Margin werden **nicht** modelliert (realisierte P&L ist brutto). Der Sandbox-Broker hält Orders nur im Speicher; es gibt noch keinen Adapter für den Paper-Handel eines echten Brokers und keinen Live-Datenfeed (nur Demo-, Mock- oder `--data`-Snapshots). Die TUI (`app tui`, braucht `pip install -e '.[tui]'`) steuert dieselbe Session interaktiv: `s` Step, `p` Play/Pause, `r` Reset, `k` Kill-Switch, `q` Quit.
+
 ## Forschung-Guardrails
 
 `AntiOverfittingGuard` verlangt für Tool-orchestrierte Backtests chronologische Splits, `out_of_sample=true`, ein begrenztes Parametergrid und Crash-/Spike-Stresstests. Diese Guardrails reduzieren Overfitting-Risiken, beseitigen sie aber nicht.

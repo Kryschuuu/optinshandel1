@@ -12,6 +12,7 @@ Start: `python -m app serve` oder `uvicorn app.api.main:app --host 0.0.0.0 --por
 | POST | `/api/v1/regime/classify` | deterministische Regime-Klassifikation |
 | POST | `/api/v1/risk/evaluate` | RiskDecision, keine Order |
 | POST | `/api/v1/execution/shadow` | erzwingt Shadow-Report |
+| POST | `/api/v1/execution/paper` | Paper-Report über Sandbox-Broker; nur mit `EXECUTION_MODE=PAPER` ausführbar, sonst `REJECTED`/`MODE_NOT_ENABLED_IN_CONFIG` |
 | GET | `/api/v1/audit/events` | Audit-Events |
 | GET | `/api/v1/kill-switch` | Kill-Switch-Status |
 | POST | `/api/v1/kill-switch/activate` | globale Blockade aktivieren |
@@ -29,7 +30,7 @@ Der Body enthält `intent` und `context` als JSON. Pydantic validiert die Schema
 }
 ```
 
-Eine Risk-Blockade ist eine normale API-Antwort mit `decision=BLOCK`, nicht ein stiller Order-Versuch. Der Shadow-Endpunkt akzeptiert auch bei Live-konfiguriertem Server nur Shadow.
+Eine Risk-Blockade ist eine normale API-Antwort mit `decision=BLOCK`, nicht ein stiller Order-Versuch. Der Shadow-Endpunkt akzeptiert auch bei Live-konfiguriertem Server nur Shadow. Der Paper-Endpunkt nutzt den Sandbox-Broker (In-Memory, Fills zum Limit-Preis) und ist fail-closed: Ohne `EXECUTION_MODE=PAPER` in der Server-Konfiguration antwortet er mit einem `REJECTED`-Report (`MODE_NOT_ENABLED_IN_CONFIG`), statt still im Shadow-Modus zu fahren. Jeder Paper-Versuch wird als `optinshandel_paper_reports_total` gezählt.
 
 ## Kill-Switch
 
