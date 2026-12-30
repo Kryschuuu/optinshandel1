@@ -1,4 +1,4 @@
-.PHONY: install test lint demo backtest shadow serve
+.PHONY: install test lint demo backtest shadow serve paper tui
 
 install:
 	python3 -m venv .venv
@@ -21,3 +21,9 @@ shadow:
 
 serve:
 	.venv/bin/python -m app serve
+
+paper:
+	.venv/bin/python -m app paper --strategy playbook3535 --data examples/my_snapshots.json
+
+tui:
+	.venv/bin/python -m app tui --strategy playbook3535 --data examples/my_snapshots.json

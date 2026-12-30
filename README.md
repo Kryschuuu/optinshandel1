@@ -80,7 +80,28 @@ python -m app backtest \
 
 Der Stresstest verändert die bereits simulierten Trade-Outcomes: `crash` subtrahiert pro Trade `shock_pct * initial_equity`, `spike` erhöht zusätzlich Slippage um denselben Betrag. Metriken werden neu berechnet. Das ist eine Szenarioanalyse des beobachteten Trade-Sets, keine Prognose, dass ein Crash-Regime diese Trades erzeugt.
 
-## 2. API und Dashboard
+## 2. Paper-Session und TUI
+
+Die Paper-Session spielt Snapshots Schritt für Schritt durch Strategie, Risk-Gate und den Sandbox-Broker (In-Memory, Fills sofort zum Limit-Preis, **ohne Fees/Slippage-Modellierung**). Sie ist resumbar: Der Zustand (offene Position, Trades, Cash, Equity) wird in eine JSON-Datei geschrieben; ein erneuter Lauf mit denselben Daten setzt die Session fort, ohne Snapshots doppelt zu verarbeiten. Alle Entscheidungen landen zusätzlich im SQLite-Audit-Log.
+
+```bash
+python -m app paper --strategy playbook3535 \
+  --data examples/my_snapshots.json \
+  --state var/paper_state.json --audit var/audit/paper.sqlite3
+
+python -m app paper --strategy playbook3535 --fresh   # State ignorieren, neu starten
+```
+
+Semantik wie im Backtester: maximal eine offene Campaign; Positionen mit Profit-Target (`playbook3535`: 65 %) werden geschlossen, sobald die Schlusskurse das Ziel erreichen (Rückkauf zum Ask). Die TUI zeigt dieselbe Session interaktiv (Step `s`, Play/Pause `p`, Reset `r`, Kill-Switch `k`, Quit `q`) und braucht das optionale Extra:
+
+```bash
+pip install -e '.[tui]'
+python -m app tui --strategy playbook3535 --data examples/my_snapshots.json
+```
+
+**Grenzen der Alpha-Version:** Es gibt noch **keinen** echten Datenfeed (nur Mock/Demo/Datei) und **keinen** Paper-Broker eines Brokers (z. B. IBKR/Alpaca) — der Sandbox-Broker ist flüchtig und idealisiert. Ein API-Endpunkt `POST /api/v1/execution/paper` existiert, antwortet aber nur dann mit Fills, wenn der Server mit `EXECUTION_MODE=PAPER` gestartet wurde (fail-closed, sonst `MODE_NOT_ENABLED_IN_CONFIG`).
+
+## 3. API und Dashboard
 
 ```bash
 python -m app serve
@@ -94,12 +115,13 @@ python -m app serve
 - `POST /api/v1/regime/classify` — deterministische Regime-Klassifikation.
 - `POST /api/v1/risk/evaluate` — Risk-Entscheidung ohne Order.
 - `POST /api/v1/execution/shadow` — erzwingt Shadow, auch wenn der Server später Live-fähig wäre.
+- `POST /api/v1/execution/paper` — Paper über Sandbox-Broker; nur mit `EXECUTION_MODE=PAPER` ausführbar, sonst fail-closed `REJECTED`.
 - `GET /api/v1/audit/events` — hash-kettige Audit-Events.
 - `GET /api/v1/kill-switch`, `POST /api/v1/kill-switch/activate`, `POST /api/v1/kill-switch/reset` — Operator-Kontrolle.
 
 **Alpha-Sicherheitshinweis:** Die API hat keine eingebaute Authentifizierung/Autorisierung. Sie gehört hinter eine authentifizierende Gateway-/Netzwerkschicht, bevor sie nicht vertrauenswürdigen Clients ausgesetzt wird. Es gibt bewusst keinen öffentlichen Live-Order-Endpunkt.
 
-## 3. Architektur
+## 4. Architektur
 
 ```text
 MarketDataAdapter / PointInTimeCache
@@ -141,7 +163,7 @@ Module:
 
 Die zentralen Pydantic-Verträge liegen in `src/app/schemas.py`: `MarketRegime`, `TradeIntent`, `RiskDecision`, `ExecutionReport`, `AuditEvent` sowie `OptionQuote`, `AccountState`, `RiskContext`, `Fill` und weitere.
 
-## 4. Risk-Gate: verbindliche Regeln
+## 5. Risk-Gate: verbindliche Regeln
 
 Die Standards sind konservative Alpha-Defaults, keine Markt- oder Broker-Empfehlung. Alle Limits sind in `RiskConfig` bzw. den `OPTINSHANDEL_RISK_*`-Umgebungsvariablen configurierbar, aber mit Validierungen.
 
@@ -196,7 +218,7 @@ curl -X POST https://<api-host>/api/v1/kill-switch/reset \
 
 Aktivierung blockiert neue Intents und macht `/health/ready` nicht bereit. Reset ist kein automatischer Self-Healing-Schritt. Details: [docs/INCIDENT_RESPONSE.md](docs/INCIDENT_RESPONSE.md).
 
-## 5. Referenz-Strategien und Annahmen
+## 6. Referenz-Strategien und Annahmen
 
 ### `Amp122CampaignStrategy`
 
@@ -215,7 +237,7 @@ Aktivierung blockiert neue Intents und macht `/health/ready` nicht bereit. Reset
 
 Beide Strategien sind Research-/Paper-Vorlagen. Sie sind noch keine live-zertifizierten Strategien. Details: [docs/STRATEGIES.md](docs/STRATEGIES.md).
 
-## 6. Backtest-Metriken und Kosten
+## 7. Backtest-Metriken und Kosten
 
 Der Alpha-Backtester simuliert eine offene Campaign nach der anderen. Entry verwendet Ask/Bid und Exit verwendet Bid/Ask. Slippage wird auf Entry und Exit als adverser Kostenannahme aufgeschlagen; Fees werden pro Leg berechnet. Fehlende Exit-Quotes am Final-Snapshot werden mit Entry-Preisen geschlossen und im Trade sowie in `metadata.missing_exit_quotes` markiert.
 
@@ -229,7 +251,7 @@ Ausgegeben werden:
 
 Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-/Margin-Accounting. Daily P&L wird pro Event zurückgesetzt; Drawdown wird über den Running Peak gemessen. Details: [docs/BACKTESTING.md](docs/BACKTESTING.md).
 
-## 7. Adapter und Credentials
+## 8. Adapter und Credentials
 
 Marktdaten und Broker sind Protocols, keine erfundenen SDK-Aufrufe:
 
@@ -245,7 +267,7 @@ Für Mock-/Shadow-Läufe sind keine API-Keys erforderlich. Für spätere Adapter
 
 Broker-Protokoll: `submit_order`, `get_order`, `cancel_order`, `reprice_order`, `paper_mode`; Idempotency-Key, Limit-/Single-Ticket-Intent, Timeout und Reconciliation sind im Engine-Vertrag vorgesehen. Details: [docs/ADAPTERS.md](docs/ADAPTERS.md).
 
-## 8. Paper → Shadow → Tiny-Live-Gate
+## 9. Paper → Shadow → Tiny-Live-Gate
 
 Eine Promotion ist manuell und nicht automatisch:
 
@@ -258,7 +280,7 @@ Eine Promotion ist manuell und nicht automatisch:
 
 Auch nach bestandenem Gate bleibt jedes Order durch das Risk-Gate abhängig. Ein Agent kann die Freigabe nicht selbst erteilen.
 
-## 9. Tests, Docker und Betrieb
+## 10. Tests, Docker und Betrieb
 
 ```bash
 pytest                         # Unit-/IntegrationTests
@@ -284,6 +306,6 @@ Weitere Dokumente:
 - [Annahmen und Risiken](docs/ASSUMPTIONS_AND_RISKS.md)
 - [Changelog](CHANGELOG.md)
 
-## 10. Version und Lizenz
+## 11. Version und Lizenz
 
 Alpha `0.1.0-alpha.1`, initialer strukturierter Release-Stand am 2026-12-30. Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.

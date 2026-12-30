@@ -8,12 +8,14 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
+from app.audit_monitor.sqlite import SQLiteAuditLog
 from app.backtest.demo import make_demo_snapshots
 from app.backtest.engine import BacktestEngine
 from app.backtest.loader import load_snapshots
 from app.backtest.shadow import ShadowRunner
 from app.backtest.suite import BacktestSuite
 from app.config import get_settings
+from app.paper_session import PaperSession
 from app.strategies.factory import STRATEGY_NAMES, create_strategy
 from app.utils import json_dumps
 
@@ -89,6 +91,48 @@ def _shadow(args) -> None:
     _write_result(result, args.output)
 
 
+def _paper(args) -> None:
+    snapshots = _snapshots(args)
+    audit = SQLiteAuditLog(args.audit)
+    try:
+        session = PaperSession(
+            create_strategy(args.strategy),
+            initial_equity=Decimal(args.initial_equity),
+            risk_budget=Decimal(args.risk_budget),
+            base_quantity=Decimal(args.base_quantity),
+            audit_log=audit,
+        )
+        if args.state and not args.fresh and Path(args.state).is_file():
+            # Resume: snapshots already processed are skipped by the session.
+            session.load_state_file(args.state)
+        report = session.run(snapshots)
+        if args.state:
+            session.save_state(args.state)
+    finally:
+        audit.close()
+    _write_result(report, args.output)
+
+
+def _tui(args) -> None:
+    snapshots = _snapshots(args)
+    try:
+        from app.tui import run_paper_tui
+    except ImportError as exc:
+        print(
+            "error: TUI requires the 'textual' package. Install with: pip install -e '.[tui]'",
+            file=sys.stderr,
+        )
+        raise SystemExit(1) from exc
+    run_paper_tui(
+        create_strategy(args.strategy),
+        snapshots,
+        initial_equity=Decimal(args.initial_equity),
+        risk_budget=Decimal(args.risk_budget),
+        base_quantity=Decimal(args.base_quantity),
+        autoplay_interval=float(args.interval),
+    )
+
+
 def _demo(args) -> None:
     snapshots = make_demo_snapshots()
     summary = {}
@@ -148,6 +192,35 @@ def build_parser() -> argparse.ArgumentParser:
     worker.add_argument("--base-quantity", default="1")
     worker.add_argument("--output")
     worker.set_defaults(func=_shadow)
+    paper = subparsers.add_parser(
+        "paper", help="Run a resumable paper session (sandbox broker, SQLite audit)"
+    )
+    paper.add_argument("--strategy", choices=STRATEGY_NAMES, default="playbook3535")
+    paper.add_argument("--data", help="JSON snapshot file; default is the deterministic demo")
+    paper.add_argument("--initial-equity", default="1000000")
+    paper.add_argument("--risk-budget", default="20000")
+    paper.add_argument("--base-quantity", default="1")
+    paper.add_argument(
+        "--state",
+        default="var/paper_state.json",
+        help="Session state file; an existing file resumes the session ('' disables)",
+    )
+    paper.add_argument(
+        "--fresh", action="store_true", help="Ignore an existing state file and start over"
+    )
+    paper.add_argument("--audit", default="var/audit/paper.sqlite3", help="SQLite audit-log path")
+    paper.add_argument("--output", help="Optional JSON report path")
+    paper.set_defaults(func=_paper)
+    tui = subparsers.add_parser(
+        "tui", help="Interactive terminal UI for a paper session (requires textual)"
+    )
+    tui.add_argument("--strategy", choices=STRATEGY_NAMES, default="playbook3535")
+    tui.add_argument("--data", help="JSON snapshot file; default is the deterministic demo")
+    tui.add_argument("--initial-equity", default="1000000")
+    tui.add_argument("--risk-budget", default="20000")
+    tui.add_argument("--base-quantity", default="1")
+    tui.add_argument("--interval", default="0.8", help="Autoplay seconds per snapshot")
+    tui.set_defaults(func=_tui)
     return parser
 
 
