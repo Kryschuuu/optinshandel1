@@ -35,6 +35,35 @@ def _error_code(exc: Exception) -> str:
     return str(code) if code else type(exc).__name__
 
 
+class IntentRegistry:
+    """Bounded, insertion-ordered intent store.
+
+    Long-running sessions would otherwise keep every intent forever (memory
+    leak).  When ``max_entries`` is exceeded, the oldest entries are evicted.
+    Consumers that need an evicted intent (e.g. fill mapping after a restart)
+    already handle the miss explicitly.
+    """
+
+    def __init__(self, max_entries: int = 512) -> None:
+        self.max_entries = max(1, int(max_entries))
+        self._items: dict[str, TradeIntent] = {}
+
+    def remember(self, key: str, intent: TradeIntent) -> None:
+        self._items.pop(key, None)  # re-insert to refresh recency
+        self._items[key] = intent
+        while len(self._items) > self.max_entries:
+            del self._items[next(iter(self._items))]
+
+    def get(self, key: str) -> TradeIntent | None:
+        return self._items.get(key)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._items
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+
 class ExecutionEngine:
     def __init__(
         self,
@@ -50,7 +79,7 @@ class ExecutionEngine:
         self.broker = broker if broker is not None else SandboxBrokerAdapter()
         self.audit_log = audit_log or MemoryAuditLog()
         self.clock = clock
-        self._intents: dict[str, TradeIntent] = {}
+        self._intents = IntentRegistry()
 
     def execute(
         self,
@@ -71,7 +100,7 @@ class ExecutionEngine:
             created_at=now,
             updated_at=now,
         )
-        self._intents[intent.intent_id] = intent
+        self._intents.remember(intent.intent_id, intent)
         if selected_mode != self.settings.execution_mode and selected_mode != ExecutionMode.SHADOW_PAPER:
             return self._finish(
                 report,
@@ -245,7 +274,7 @@ class ExecutionEngine:
             created_at=now,
             updated_at=now,
         )
-        self._intents[intent.intent_id] = intent
+        self._intents.remember(intent.intent_id, intent)
         if (
             selected_mode != ExecutionMode.PAPER
             or self.settings.execution_mode != ExecutionMode.PAPER

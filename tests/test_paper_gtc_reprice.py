@@ -98,3 +98,101 @@ def test_kill_switch_blocks_reprice_of_working_exit():
     kill_switch.activate("test", actor="test")
     session.step(_shift(snapshots[-1], 1, ask="0.42"))
     assert broker.reprices == [], "kill switch must block repricing through the risk gate"
+
+
+class PartialFillBroker(WorkingPaperBroker):
+    """Working GTC exit that fills only part of the contracts."""
+
+    exit_status = ExecutionStatus.PARTIALLY_FILLED
+    exit_fills: list = []
+
+    def get_order(self, order_id):
+        if self.exit_fills:
+            return BrokerOrderResult(
+                order_id=order_id, status=self.exit_status, fills=list(self.exit_fills)
+            )
+        return BrokerOrderResult(order_id=order_id, status=ExecutionStatus.SUBMITTED)
+
+
+def _half_fill():
+    from datetime import UTC, datetime
+
+    from app.schemas import Fill
+
+    return Fill(
+        fill_id="partial-1",
+        option_symbol="ABC_20260821_P100",
+        action=OrderAction.BUY,
+        quantity=Decimal("0.5"),
+        price=Decimal("0.44"),
+        timestamp=datetime(2026, 8, 21, 12, 0, tzinfo=UTC),
+    )
+
+
+def test_partial_fill_keeps_position_and_never_submits_a_second_exit():
+    broker = PartialFillBroker()
+    broker.exit_fills = [_half_fill()]
+    session = PaperSession(create_strategy("playbook3535"), broker=broker, audit_log=MemoryAuditLog())
+    snapshots = load_snapshots(EXAMPLE)
+    for snapshot in snapshots:
+        session.step(snapshot)
+    assert session.open_position is not None
+    assert session.open_position.exit_broker_order_id == "working-exit-1"
+    assert len(broker.submits) == 1
+
+    event = session.step(_shift(snapshots[-1], 1))
+    assert event.execution_status == ExecutionStatus.PARTIALLY_FILLED.value
+    assert session.open_position is not None, "a partial fill must not close the position"
+    assert len(session.trades) == 0
+    assert len(broker.submits) == 1, "no duplicate exit intent may be submitted while working"
+
+    # Complete fill later: the position closes exactly once.
+
+    full = _half_fill().model_copy(update={"fill_id": "full-1", "quantity": Decimal("1")})
+    broker.exit_status = ExecutionStatus.FILLED
+    broker.exit_fills = [full]
+    event = session.step(_shift(snapshots[-1], 2))
+    assert event.action == "exit"
+    assert len(session.trades) == 1
+    assert session.trades[0].realized_pnl == Decimal("136.00")
+
+
+def test_filled_status_with_incomplete_fills_is_not_booked_at_model_prices():
+    from datetime import UTC, datetime
+
+    from app.schemas import Fill
+
+    class IncompleteFillBroker(SandboxBrokerAdapter):
+        source = "fake_incomplete_paper"
+
+        def submit_order(self, intent, idempotency_key, timeout_seconds=5.0):
+            if all(leg.action == OrderAction.BUY for leg in intent.legs):
+                return BrokerOrderResult(
+                    order_id="exit-incomplete-1",
+                    status=ExecutionStatus.FILLED,
+                    fills=[
+                        Fill(
+                            fill_id="half-1",
+                            option_symbol=intent.legs[0].option_symbol,
+                            action=OrderAction.BUY,
+                            quantity=Decimal("0.5"),
+                            price=intent.legs[0].limit_price,
+                            timestamp=datetime(2026, 8, 21, 12, 0, tzinfo=UTC),
+                        )
+                    ],
+                )
+            return super().submit_order(intent, idempotency_key, timeout_seconds)
+
+    session = PaperSession(
+        create_strategy("playbook3535"), broker=IncompleteFillBroker(), audit_log=MemoryAuditLog()
+    )
+    snapshots = load_snapshots(EXAMPLE)
+    last = snapshots[-1]
+    for snapshot in snapshots:
+        session.step(snapshot)
+    assert session.open_position is not None
+
+    event = session.step(_shift(last, 1, ask="0.44"))
+    assert event.execution_status == ExecutionStatus.PARTIALLY_FILLED.value
+    assert session.open_position is not None, "incomplete fills must not close the position"
+    assert len(session.trades) == 0

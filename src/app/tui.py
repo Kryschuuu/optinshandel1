@@ -68,6 +68,7 @@ class PaperTuiApp(App):
         self.session = self._new_session()
         self.processed = 0
         self.playing = False
+        self._reset_confirm_pending = False
 
     def _new_session(self) -> PaperSession:
         return PaperSession(
@@ -104,6 +105,7 @@ class PaperTuiApp(App):
 
     # ------------------------------------------------------------------ actions
     def action_step(self) -> None:
+        self._reset_confirm_pending = False
         if self.processed >= len(self._snapshots):
             self.notify("Keine weiteren Snapshots.", severity="information")
             return
@@ -115,6 +117,7 @@ class PaperTuiApp(App):
         self._refresh()
 
     def action_play_pause(self) -> None:
+        self._reset_confirm_pending = False
         if self.processed >= len(self._snapshots):
             self.notify("Keine weiteren Snapshots.", severity="information")
             return
@@ -122,6 +125,25 @@ class PaperTuiApp(App):
         self._refresh()
 
     def action_reset(self) -> None:
+        # Two-step confirmation: the first press only arms the reset.  A session
+        # reset discards open positions and history, so it must never happen on
+        # a single accidental keypress, and it is written to the audit log.
+        if not self._reset_confirm_pending:
+            self._reset_confirm_pending = True
+            self.notify(
+                "Reset bestätigen: r erneut drücken (Session wird komplett verworfen).",
+                severity="warning",
+            )
+            return
+        self._reset_confirm_pending = False
+        self.session.execution_engine.audit_log.append(
+            "session.manual_reset",
+            {
+                "processed_snapshots": self.processed,
+                "had_open_position": self.session.open_position is not None,
+            },
+            actor="tui",
+        )
         self.session = self._new_session()
         self.processed = 0
         self.playing = False
@@ -130,11 +152,18 @@ class PaperTuiApp(App):
 
     def action_kill_switch(self) -> None:
         kill_switch = self.session.risk_gate.kill_switch
+        audit_log = self.session.execution_engine.audit_log
         if kill_switch.active:
             kill_switch.reset(actor="tui", confirmation="MANUAL_RESET")
+            audit_log.append(
+                "kill_switch.reset", {"actor": "tui", "confirmation": "MANUAL_RESET"}, actor="tui"
+            )
             self.notify("Kill-Switch zurückgesetzt.", severity="warning")
         else:
             kill_switch.activate("Activated from TUI", actor="tui")
+            audit_log.append(
+                "kill_switch.activated", {"reason": "Activated from TUI", "actor": "tui"}, actor="tui"
+            )
             self.notify("Kill-Switch AKTIV — neue Entries werden blockiert.", severity="error")
         self._refresh()
 

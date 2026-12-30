@@ -43,8 +43,10 @@ class JsonlAuditLog:
 
     def append_event(self, event: AuditEvent) -> AuditEvent:
         with self._lock:
-            if not verify_events(self._events):
-                raise AuditIntegrityError("Audit chain is not intact")
+            # O(1) linkage check instead of re-verifying the whole chain on every
+            # append (O(n^2) over a session).  The in-memory chain was verified at
+            # load time and every append extends it with a validated hash, so the
+            # chain stays intact; use verify() for an explicit full-chain check.
             if event.previous_hash != self._previous_hash:
                 raise AuditIntegrityError("Audit event previous_hash does not match chain tip")
             if event.event_hash != event_digest(event):

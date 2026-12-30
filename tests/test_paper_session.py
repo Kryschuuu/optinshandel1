@@ -5,6 +5,7 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.api.main import create_app
@@ -202,8 +203,115 @@ def test_tui_steps_and_controls_session():
             assert app.session.risk_gate.kill_switch.active
 
             await pilot.press("r")
+            assert app.processed == 3, "a single r press must not reset the session"
+            await pilot.press("r")
             assert app.processed == 0
             assert app.session.open_position is None
             assert not app.session.risk_gate.kill_switch.active
+
+    asyncio.run(scenario())
+
+
+def test_paper_session_state_mandate_mismatch_is_rejected():
+    session = PaperSession(create_strategy("playbook3535"))
+    session.run(make_demo_snapshots()[:1])
+    state = json.loads(json.dumps(session.state_dict()))
+
+    for field, value in (
+        ("initial_equity", "99999999"),
+        ("risk_budget", "12345"),
+        ("base_quantity", "7"),
+    ):
+        mutated = json.loads(json.dumps(state))
+        mutated[field] = value
+        with pytest.raises(ValueError, match=field):
+            PaperSession(create_strategy("playbook3535")).restore_state(mutated)
+
+    mutated = json.loads(json.dumps(state))
+    mutated["account_id"] = "COMPLETELY-DIFFERENT"
+    with pytest.raises(ValueError, match="account"):
+        PaperSession(create_strategy("playbook3535")).restore_state(mutated)
+
+
+@pytest.mark.parametrize("field", ["cash", "peak_equity", "last_marks"])
+def test_paper_session_state_non_finite_decimal_is_rejected(field):
+    session = PaperSession(create_strategy("playbook3535"))
+    state = json.loads(json.dumps(session.state_dict()))
+    if field == "last_marks":
+        state[field] = {"ABC_20260220_P100": "NaN"}
+    else:
+        state[field] = "NaN"
+    with pytest.raises(ValueError, match="finite"):
+        PaperSession(create_strategy("playbook3535")).restore_state(state)
+
+
+def test_paper_session_state_restores_active_kill_switch():
+    session = PaperSession(create_strategy("playbook3535"))
+    session.risk_gate.kill_switch.activate("incident-42", actor="operator")
+    state = json.loads(json.dumps(session.state_dict()))
+    assert state["kill_switch"]["active"] is True
+
+    resumed = PaperSession(create_strategy("playbook3535"))
+    assert resumed.risk_gate.kill_switch.active is False
+    resumed.restore_state(state)
+    assert resumed.risk_gate.kill_switch.active is True
+    assert resumed.risk_gate.kill_switch.snapshot()["reason"] == "incident-42"
+
+
+def test_tui_reset_requires_confirmation_and_is_audited():
+    """Fix: the TUI reset discarded the whole session on a single keypress
+    without confirmation and without an audit trail."""
+    async def scenario():
+        app = PaperTuiApp(create_strategy("playbook3535"), make_demo_snapshots())
+        async with app.run_test() as pilot:
+            await pilot.press("s")
+            await pilot.press("r")
+            assert app.processed == 1, "first r press must only arm the confirmation"
+            assert app._reset_confirm_pending is True
+
+            await pilot.press("s")
+            assert app._reset_confirm_pending is False, "any other action disarms the reset"
+            await pilot.press("r")
+            await pilot.press("r")
+            assert app.processed == 0
+
+            events = [
+                event.event_type for event in app.session.execution_engine.audit_log.list_events()
+            ]
+            assert events == [], "the disarmed reset must not have written an audit event"
+
+    asyncio.run(scenario())
+
+
+def test_tui_reset_writes_audit_event_and_kill_switch_is_audited():
+    async def scenario():
+        app2 = PaperTuiApp(create_strategy("playbook3535"), make_demo_snapshots())
+        async with app2.run_test() as pilot:
+            await pilot.press("k")
+            assert app2.session.risk_gate.kill_switch.active
+            await pilot.press("k")
+            assert not app2.session.risk_gate.kill_switch.active
+            events = [
+                event.event_type for event in app2.session.execution_engine.audit_log.list_events()
+            ]
+            assert "kill_switch.activated" in events
+            assert "kill_switch.reset" in events
+
+    asyncio.run(scenario())
+
+
+def test_tui_manual_reset_is_recorded_in_the_discarded_session_audit_log():
+    async def scenario():
+        app = PaperTuiApp(create_strategy("playbook3535"), make_demo_snapshots())
+        async with app.run_test() as pilot:
+            await pilot.press("s")
+            old_session = app.session
+            await pilot.press("r")
+            await pilot.press("r")
+            assert app.session is not old_session
+            events = [
+                event.event_type for event in old_session.execution_engine.audit_log.list_events()
+            ]
+            assert "session.manual_reset" in events, events
 
     asyncio.run(scenario())

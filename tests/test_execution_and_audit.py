@@ -7,17 +7,16 @@ from decimal import Decimal
 import pytest
 
 from app.audit_monitor import (
-    AlertDispatcher,
     AuditIntegrityError,
     JsonlAuditLog,
     MemoryAuditLog,
     SQLiteAuditLog,
     calculate_slippage,
 )
+from app.audit_monitor.base import ZERO_HASH, prepare_event
 from app.config import Settings
 from app.execution_engine import (
     ExecutionEngine,
-    ProfitTargetPlanner,
     SandboxBrokerAdapter,
 )
 from app.schemas import (
@@ -25,9 +24,7 @@ from app.schemas import (
     ExecutionStatus,
     Fill,
     LiveValidation,
-    OrderAction,
 )
-from app.strategies import Playbook3535Strategy
 
 NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
 
@@ -112,19 +109,6 @@ def test_audit_failure_blocks_paper_submission(intent, context):
     assert broker._orders == {}
 
 
-def test_gtc_exit_uses_reference_prices_and_65_percent_target(research_context):
-    intent = Playbook3535Strategy().build_decision(research_context).intent
-    exit_intent = ProfitTargetPlanner().build_exit_intent(
-        intent, {intent.legs[0].option_symbol: Decimal("1.00")}, as_of=NOW
-    )
-    # Entry credit 180; 65% realized means a 63 exit cost (35% remains).
-    assert exit_intent.legs[0].action == OrderAction.BUY
-    assert exit_intent.legs[0].limit_price == Decimal("0.63")
-    assert exit_intent.expected_premium == Decimal("-63")
-    assert exit_intent.max_loss == Decimal("63")
-    assert exit_intent.time_in_force.value == "GTC"
-
-
 def test_jsonl_audit_hash_chain_survives_reload(tmp_path):
     path = tmp_path / "events.jsonl"
     log = JsonlAuditLog(path, fsync=False)
@@ -168,12 +152,83 @@ def test_slippage_expected_vs_actual_for_short_put(intent):
     assert result.adverse_slippage == Decimal("10")
 
 
-def test_alert_dispatcher_contains_sink_failures():
-    class BrokenSink:
-        def send(self, event):
-            raise RuntimeError("no network")
+def test_audit_log_surface_has_no_unused_alert_exports():
+    """Fix: AlertDispatcher/WebhookAlertSink were dead code with an SSRF surface
+    (webhook URLs came from config without validation) and are removed."""
+    import app.audit_monitor as audit_monitor
 
-    log = MemoryAuditLog()
-    event = log.append("test", {})
-    errors = AlertDispatcher([BrokenSink()]).dispatch(event)
-    assert len(errors) == 1
+    assert "AlertDispatcher" not in dir(audit_monitor)
+    assert "WebhookAlertSink" not in dir(audit_monitor)
+
+
+def test_audit_append_cost_is_constant_per_event(monkeypatch, tmp_path):
+    """Fix: JSONL re-verified the whole chain (SQLite re-loaded AND re-verified
+    every row) on each append -> O(n^2) over a session.  Appends must do O(1)
+    work: prepare_event + one hash check, independent of chain length."""
+    import app.audit_monitor.base as audit_base
+
+    calls = {"count": 0}
+    original_digest = audit_base.event_digest
+
+    def counting_digest(event):
+        calls["count"] += 1
+        return original_digest(event)
+
+    def run_append_benchmark(make_log, patch_module):
+        import app.audit_monitor.jsonl as jsonl_module
+        import app.audit_monitor.sqlite as sqlite_module
+
+        target = {"jsonl": jsonl_module, "sqlite": sqlite_module}[patch_module]
+        monkeypatch.setattr(target, "event_digest", counting_digest)
+        log = make_log()
+        for n in range(200):
+            log.append("bench.event", {"n": n}, timestamp=NOW + timedelta(seconds=n))
+        calls["count"] = 0
+        for n in range(200, 210):
+            log.append("bench.event", {"n": n}, timestamp=NOW + timedelta(seconds=n))
+        delta = calls["count"]
+        calls["count"] = 0
+        log.verify()  # explicit full-chain verify remains available
+        assert log.verify()
+        assert delta <= 2 * 10 + 5, (
+            "append must not re-hash the existing chain "
+            f"(10 appends caused {delta} digest computations)"
+        )
+        assert len(log.list_events()) == 210
+
+    def make_jsonl():
+        return JsonlAuditLog(tmp_path / "bench.jsonl", fsync=False)
+
+    def make_sqlite():
+        return SQLiteAuditLog(str(tmp_path / "bench.sqlite3"))
+
+    run_append_benchmark(make_jsonl, "jsonl")
+    run_append_benchmark(make_sqlite, "sqlite")
+
+
+def test_sqlite_audit_append_detects_tampered_tip():
+    """The O(1) append must still refuse events that do not link to the chain tip."""
+    log = SQLiteAuditLog(":memory:")
+    log.append("test.first", {"n": 1}, timestamp=NOW)
+    forged = prepare_event(
+        event_type="test.forged",
+        payload={"n": 2},
+        previous_hash=ZERO_HASH,  # does not match the real tip
+        timestamp=NOW + timedelta(seconds=1),
+    )
+    with pytest.raises(AuditIntegrityError):
+        log.append_event(forged)
+    log.close()
+
+
+def test_jsonl_audit_append_detects_tampered_tip(tmp_path):
+    log = JsonlAuditLog(tmp_path / "tamper.jsonl", fsync=False)
+    log.append("test.first", {"n": 1}, timestamp=NOW)
+    forged = prepare_event(
+        event_type="test.forged",
+        payload={"n": 2},
+        previous_hash=ZERO_HASH,
+        timestamp=NOW + timedelta(seconds=1),
+    )
+    with pytest.raises(AuditIntegrityError):
+        log.append_event(forged)

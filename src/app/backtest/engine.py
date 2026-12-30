@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import ROUND_FLOOR, Decimal
 
 from app.backtest.models import BacktestResult, BacktestTrade, EquityPoint
@@ -80,8 +80,16 @@ class BacktestEngine:
         risk_blocks: list[dict] = []
         missing_exit_quotes = 0
         halted = False
+        current_day: date | None = None
+        day_start_equity = equity
 
         for index, snapshot in enumerate(ordered):
+            # Daily P&L resets at each calendar-day boundary (not per event), so
+            # the risk gate's daily-loss limit is actually effective here.
+            snapshot_day = snapshot.as_of.date()
+            if snapshot_day != current_day:
+                current_day = snapshot_day
+                day_start_equity = equity
             is_final = index == len(ordered) - 1
             if open_trade is not None:
                 quotes_by_symbol = {quote.option_symbol: quote for quote in snapshot.quotes}
@@ -103,7 +111,9 @@ class BacktestEngine:
                     open_trade = None
 
             if open_trade is None and not halted and not is_final:
-                account = self._account(snapshot, equity, peak_equity, account_id)
+                account = self._account(
+                    snapshot, equity, peak_equity, account_id, day_start_equity
+                )
                 context = StrategyContext(
                     account=account,
                     regime=snapshot.regime,
@@ -114,6 +124,9 @@ class BacktestEngine:
                     data_quality=snapshot.data_quality,
                     risk_budget=risk_budget,
                     base_quantity=base_quantity,
+                    # Each ticket opened in this campaign advances the stage, so
+                    # strategies with a stage limit (e.g. AMP 1-2-2) stay active.
+                    campaign_step=len(trades),
                 )
                 decision = self.strategy.build_decision(context)
                 if decision.intent is None:
@@ -168,17 +181,25 @@ class BacktestEngine:
             stress_test=stress_test,
         )
 
-    def _account(self, snapshot: MarketSnapshot, equity: Decimal, peak: Decimal, account_id: str) -> AccountState:
-        # Daily P&L is reset at each event for this campaign-level research engine;
-        # drawdown remains measured from the running peak.
+    def _account(
+        self,
+        snapshot: MarketSnapshot,
+        equity: Decimal,
+        peak: Decimal,
+        account_id: str,
+        day_start_equity: Decimal,
+    ) -> AccountState:
+        # Daily P&L is measured against the equity at the start of the calendar
+        # day; drawdown remains measured from the running peak.
+        floored_day_start = max(day_start_equity, Decimal("0.01"))
         return AccountState(
             account_id=account_id,
             equity=max(equity, Decimal("0.01")),
             cash=max(equity, Decimal("0.01")),
             margin_used=Decimal("0"),
             working_capital=max(equity, Decimal("0.01")),
-            daily_pnl=Decimal("0"),
-            day_start_equity=max(equity, Decimal("0.01")),
+            daily_pnl=equity - floored_day_start,
+            day_start_equity=floored_day_start,
             peak_equity=max(peak, Decimal("0.01")),
             as_of=snapshot.as_of,
             data_quality=snapshot.data_quality,

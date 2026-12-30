@@ -127,7 +127,7 @@ class RiskGate:
                 block("REGIME_SYMBOL_MISMATCH", "Intent underlying does not match regime symbol")
             if account.account_id != intent.account_id:
                 block("ACCOUNT_MISMATCH", "Intent and account identifiers differ")
-            reference = context.as_of or intent.created_at
+            reference = self._reference_time(intent, context)
             self._check_freshness(regime.as_of, reference, block, "STALE_REGIME")
             self._check_freshness(account.as_of, reference, block, "STALE_ACCOUNT")
             if intent.expires_at <= reference:
@@ -201,6 +201,18 @@ class RiskGate:
             gate_version=RiskGate.gate_version,
             kill_switch_active=kill_switch_active,
         )
+
+    @staticmethod
+    def _reference_time(intent: TradeIntent, context: RiskContext) -> datetime:
+        """Time the decision is evaluated at.
+
+        ``evaluated_at`` wins when a caller sets it explicitly. Otherwise the later of
+        intent creation and the snapshot time is used, so data that is internally
+        consistent but older than the decision (replayed/backfilled history, a stale
+        request) fails closed instead of being treated as fresh.
+        """
+        snapshot_time = context.as_of or intent.created_at
+        return intent.evaluated_at or max(intent.created_at, snapshot_time)
 
     def _check_freshness(self, timestamp: datetime, reference: datetime, block, code: str) -> None:
         age = (reference - timestamp).total_seconds()

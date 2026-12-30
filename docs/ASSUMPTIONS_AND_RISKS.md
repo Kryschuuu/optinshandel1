@@ -34,6 +34,6 @@
 
 ## Betrieb
 
-- Postgres-Audit, ZeroMQ/WebSocket-Alerts und vendorspezifische Adapter sind Extensions.
+- Postgres-Audit, optionale Alerting-Extensions (z. B. Webhook/ZeroMQ) und vendorspezifische Adapter sind Extensions.
 - Kill-Switch.Reset ist manuell und erfordert Review; er ist kein Self-Healing.
 - Vor produktivem Einsatz sind Threat Model, Penetration Tests, Broker-Reconciliation und ein dokumentierter Notfallprozess erforderlich.

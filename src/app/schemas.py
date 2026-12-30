@@ -235,6 +235,10 @@ class TradeIntent(AppModel):
     expected_premium: Decimal = Decimal("0")
     created_at: datetime
     expires_at: datetime
+    # Optional: set by the executing session/engine to the time the decision was
+    # actually evaluated. When present it overrides created_at/snapshot time in the
+    # risk gate's freshness and expiry checks (replayed data must fail closed).
+    evaluated_at: datetime | None = None
     idempotency_key: str = Field(min_length=1)
     agent_id: str = "deterministic"
     profit_target_pct: Decimal | None = Field(default=None, gt=0, le=1)

@@ -184,3 +184,38 @@ def test_gate_does_not_mutate_context(intent, context):
 def test_custom_strict_config_is_respected(intent, context):
     gate = RiskGate(RiskConfig(max_spread_pct=Decimal("0.01")))
     assert "SPREAD_LIMIT" in codes(gate.evaluate(intent, context))
+
+
+def test_stale_quote_fails_closed(intent, context):
+    context.quotes[0].as_of -= timedelta(seconds=1200)
+    decision = RiskGate().evaluate(intent, context)
+    assert not decision.allowed
+    assert "STALE_QUOTE" in codes(decision)
+
+
+def test_data_older_than_decision_time_fails_closed(intent, context):
+    """Internally consistent history must not pass as fresh when decided later."""
+    old = intent.created_at - timedelta(days=365)
+    context.as_of = old
+    context.account.as_of = old
+    context.regime.as_of = old
+    context.quotes[0].as_of = old
+    intent.created_at = old
+    intent.expires_at = old + timedelta(days=1)
+
+    decision = RiskGate().evaluate(intent, context)
+    assert decision.allowed, decision.reasons
+
+    intent.evaluated_at = old + timedelta(days=365)
+    decision = RiskGate().evaluate(intent, context)
+    assert not decision.allowed
+    assert {"STALE_REGIME", "STALE_ACCOUNT", "STALE_QUOTE"} <= codes(decision)
+    assert "INTENT_EXPIRED" in codes(decision)
+
+
+def test_expiry_is_checked_against_evaluated_at(intent, context):
+    intent.expires_at = intent.created_at + timedelta(seconds=30)
+    intent.evaluated_at = intent.created_at + timedelta(seconds=60)
+    decision = RiskGate().evaluate(intent, context)
+    assert not decision.allowed
+    assert "INTENT_EXPIRED" in codes(decision)

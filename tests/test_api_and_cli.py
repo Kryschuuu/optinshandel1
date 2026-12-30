@@ -105,3 +105,31 @@ def test_cli_bundled_example_backtest_oos_and_stress(capsys):
     stressed = json.loads(capsys.readouterr().out)
     assert stressed["metadata"]["stress_scenario"] == "CRASH"
     assert stressed["net_pnl"] < plain["net_pnl"]
+
+
+def test_cli_rejects_non_positive_and_garbage_numeric_args_without_traceback(capsys):
+    """Fix: backtest/shadow/worker/paper/tui parsed numeric args as raw Decimal,
+    so negative equity/risk-budget/base-quantity slipped through silently."""
+    for argv, bad_arg in (
+        (["backtest", "--initial-equity", "-5"], "--initial-equity"),
+        (["backtest", "--risk-budget", "0"], "--risk-budget"),
+        (["shadow", "--base-quantity", "-1"], "--base-quantity"),
+        (["worker", "--initial-equity", "not-a-number"], "--initial-equity"),
+        (["paper", "--risk-budget", "-10"], "--risk-budget"),
+        (["backtest", "--stress-test", "--stress-shock-pct", "-0.5"], "--stress-shock-pct"),
+        (["backtest", "--slippage-bps", "-1"], "--slippage-bps"),
+    ):
+        exit_code = main(argv)
+        assert exit_code == 1, argv
+        captured = capsys.readouterr()
+        assert captured.err.startswith("error: Invalid"), (argv, captured.err)
+        assert bad_arg in captured.err, (argv, captured.err)
+        assert "Traceback" not in captured.err
+
+
+def test_cli_tui_validates_interval_and_args_before_importing_textual(capsys):
+    exit_code = main(["tui", "--interval", "not-a-float"])
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    assert captured.err.startswith("error: Invalid --interval"), captured.err
+    assert "Traceback" not in captured.err

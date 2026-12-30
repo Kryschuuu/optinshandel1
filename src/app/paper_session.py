@@ -174,6 +174,18 @@ class PaperSessionReport(AppModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+def _state_decimal(data: dict[str, Any], key: str, default: str | None = None) -> Decimal:
+    """Parse a state-file decimal; non-numeric and non-finite values are corrupt."""
+    raw = data.get(key, default)
+    try:
+        value = Decimal(str(raw))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError(f"Paper state field {key!r} is not a valid decimal: {raw!r}") from exc
+    if not value.is_finite():
+        raise ValueError(f"Paper state field {key!r} must be a finite decimal: {raw!r}")
+    return value
+
+
 def _apply_slippage(price: Decimal, action: OrderAction, slippage_bps: Decimal) -> Decimal:
     """Adverse slippage, identical to BacktestEngine._apply_slippage."""
     fraction = slippage_bps / Decimal("10000")
@@ -243,6 +255,24 @@ def _entry_valuation(
     return _CostedCashFlow(gross - fees, True, fees, slippage_cost)
 
 
+def _exit_legs(position: PaperPosition) -> list[OrderLeg]:
+    """Mirror legs that close every leg of the open position."""
+    return [
+        leg.model_copy(
+            update={"action": OrderAction.BUY if leg.action == OrderAction.SELL else OrderAction.SELL}
+        )
+        for leg in position.intent.legs
+    ]
+
+
+def _exit_fill_cash_flow(
+    position: PaperPosition, fills: list[Fill], exit_intent: TradeIntent | None = None
+) -> Decimal | None:
+    """Cash flow from real fills; ``None`` unless every exit leg is fully filled."""
+    legs = exit_intent.legs if exit_intent is not None else _exit_legs(position)
+    return _fill_cash_flow(fills, legs)
+
+
 def _close_valuation(
     position: PaperPosition,
     quotes: dict[str, OptionQuote],
@@ -272,9 +302,7 @@ def _close_valuation(
             )
         )
     gross_limit = _cash_flow(exit_legs, raw_prices)
-    actual = _fill_cash_flow(fills or [], exit_legs) if exit_intent is None else _fill_cash_flow(
-        fills or [], exit_intent.legs
-    )
+    actual = _exit_fill_cash_flow(position, fills or [], exit_intent)
     if actual is not None:
         gross = actual
         slippage_cost = gross_limit - actual
@@ -547,13 +575,17 @@ class PaperSession:
             reconciled = self.execution_engine.reconcile(position.exit_report.model_copy(deep=True))
             position.exit_report = reconciled.model_copy(deep=True)
             if reconciled.status in {ExecutionStatus.FILLED, ExecutionStatus.PARTIALLY_FILLED}:
-                if reconciled.status == ExecutionStatus.FILLED and reconciled.fills:
+                fills = self._real_fills(reconciled.fills)
+                complete = not fills or (
+                    _exit_fill_cash_flow(position, fills, position.exit_intent) is not None
+                )
+                if reconciled.status == ExecutionStatus.FILLED and complete:
                     exit_valuation = _close_valuation(
                         position,
                         quotes,
                         self.fee_per_leg,
                         self.slippage_bps,
-                        fills=self._real_fills(reconciled.fills),
+                        fills=fills,
                         exit_intent=position.exit_intent,
                     )
                     self._book_exit(position, snapshot.as_of, exit_valuation, reconciled, position.exit_intent or intent)
@@ -562,6 +594,14 @@ class PaperSession:
                     event.execution_status = reconciled.status.value
                     event.detail = "Working GTC exit filled at broker (reconciled)."
                     return event
+                # Partial fill (or a FILLED status with incomplete fills): keep the
+                # position and the working order, never book modeled prices.
+                event.execution_status = ExecutionStatus.PARTIALLY_FILLED.value
+                event.detail = (
+                    "Working GTC exit partially filled; position stays open until the "
+                    "broker reports a complete fill."
+                )
+                return event
             elif reconciled.status in {
                 ExecutionStatus.CANCELLED,
                 ExecutionStatus.REJECTED,
@@ -626,13 +666,21 @@ class PaperSession:
             f"{action_label} (status {report.status.value})."
             + _reason(report)
         )
-        if report.status == ExecutionStatus.FILLED:
+        fills = self._real_fills(report.fills)
+        if report.status == ExecutionStatus.FILLED and fills and (
+            _exit_fill_cash_flow(position, fills, exit_intent) is None
+        ):
+            # Fail closed: a "filled" broker status without complete fills must not
+            # be booked at modeled prices. The position stays open.
+            event.execution_status = ExecutionStatus.PARTIALLY_FILLED.value
+            event.detail += " Broker reported FILLED with incomplete fills; position stays open."
+        elif report.status == ExecutionStatus.FILLED:
             exit_valuation = _close_valuation(
                 position,
                 quotes,
                 self.fee_per_leg,
                 self.slippage_bps,
-                fills=self._real_fills(report.fills),
+                fills=fills,
                 exit_intent=exit_intent,
             )
             self._book_exit(position, snapshot.as_of, exit_valuation, report, exit_intent)
@@ -904,6 +952,7 @@ class PaperSession:
             "closed_trades": [trade.model_dump(mode="json") for trade in self._trades],
             "events": [event.model_dump(mode="json") for event in self._events],
             "equity_curve": [point.model_dump(mode="json") for point in self._equity_curve],
+            "kill_switch": self.risk_gate.kill_switch.snapshot(),
         }
 
     def restore_state(self, data: dict[str, Any]) -> None:
@@ -933,21 +982,22 @@ class PaperSession:
                 f"(state fee_per_leg={state_fees}, slippage_bps={state_slippage}); "
                 "refusing to resume with mixed accounting."
             )
+        self._validate_resume_configuration(data)
         try:
-            self._cash = Decimal(str(data["cash"]))
-            self._realized_pnl = Decimal(str(data["realized_pnl"]))
-            self._total_fees = Decimal(str(data.get("total_fees", "0")))
-            self._total_slippage = Decimal(str(data.get("total_slippage", "0")))
-            self._peak_equity = Decimal(str(data["peak_equity"]))
-            self._day_start_equity = Decimal(str(data["day_start_equity"]))
-            self._last_unrealized = Decimal(str(data.get("last_unrealized", "0")))
+            self._cash = _state_decimal(data, "cash")
+            self._realized_pnl = _state_decimal(data, "realized_pnl")
+            self._total_fees = _state_decimal(data, "total_fees", "0")
+            self._total_slippage = _state_decimal(data, "total_slippage", "0")
+            self._peak_equity = _state_decimal(data, "peak_equity")
+            self._day_start_equity = _state_decimal(data, "day_start_equity")
+            self._last_unrealized = _state_decimal(data, "last_unrealized", "0")
             self._last_marks_complete = bool(data.get("last_marks_complete", True))
             self._last_marks = {
-                str(key): Decimal(str(value))
+                str(key): _state_decimal({key: value}, key)
                 for key, value in (data.get("last_marks") or {}).items()
             }
-            self._last_fees_to_exit = Decimal(str(data.get("last_fees_to_exit", "0")))
-            self._last_slippage_to_exit = Decimal(str(data.get("last_slippage_to_exit", "0")))
+            self._last_fees_to_exit = _state_decimal(data, "last_fees_to_exit", "0")
+            self._last_slippage_to_exit = _state_decimal(data, "last_slippage_to_exit", "0")
             self._current_day = (
                 date.fromisoformat(data["current_day"]) if data.get("current_day") else None
             )
@@ -961,6 +1011,46 @@ class PaperSession:
             ]
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"Paper state file is corrupt or incomplete: {exc}") from exc
+        self._restore_kill_switch(data)
+
+    def _validate_resume_configuration(self, data: dict[str, Any]) -> None:
+        """Refuse to resume a state that belongs to a different mandate or account."""
+        stored_account = data.get("account_id")
+        if stored_account != self.account_id:
+            raise ValueError(
+                f"Paper state belongs to account {stored_account!r}, not {self.account_id!r}; "
+                "refusing to resume."
+            )
+        for field_name, current in (
+            ("initial_equity", self.initial_equity),
+            ("risk_budget", self.risk_budget),
+            ("base_quantity", self.base_quantity),
+        ):
+            stored = _state_decimal(data, field_name)
+            if stored != current:
+                raise ValueError(
+                    f"Paper state {field_name}={stored} does not match this session's "
+                    f"{current}; refusing to resume with mixed mandates."
+                )
+
+    def _restore_kill_switch(self, data: dict[str, Any]) -> None:
+        stored = data.get("kill_switch")
+        if not isinstance(stored, dict):
+            metadata = data.get("metadata")
+            if isinstance(metadata, dict) and metadata.get("kill_switch_active"):
+                stored = {"active": True, "reason": None, "actor": None, "activated_at": None}
+        if not isinstance(stored, dict) or not stored.get("active"):
+            return
+        activated_at = stored.get("activated_at")
+        try:
+            parsed_at = datetime.fromisoformat(activated_at) if activated_at else None
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Paper state kill switch timestamp is invalid: {activated_at!r}") from exc
+        self.risk_gate.kill_switch.restore(
+            str(stored.get("reason") or "restored from paper state"),
+            actor=str(stored.get("actor") or "state_restore"),
+            activated_at=parsed_at,
+        )
 
     def save_state(self, path: str | Path) -> Path:
         state_path = Path(path)

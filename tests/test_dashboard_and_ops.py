@@ -234,3 +234,22 @@ def test_env_example_contains_names_only_for_vendor_secrets():
             assert value == "", f"{name} must not carry a value in .env.example"
     assert "OPTINSHANDEL_BROKER_ADAPTER=sandbox" in text or "OPTINSHANDEL_BROKER_ADAPTER=mock" in text
     assert "EXECUTION_MODE=SHADOW_PAPER" in text
+
+
+def test_paper_session_endpoint_survives_non_numeric_decimal_fields(tmp_path):
+    """Fix: fee_per_leg/slippage_bps were parsed outside the InvalidOperation
+    guard, so a state file with a corrupt decimal raised a 500."""
+    state_path = tmp_path / "paper_state.json"
+    session = PaperSession(create_strategy("playbook3535"), fee_per_leg=Decimal("1"))
+    session.run(make_demo_snapshots())
+    session.save_state(state_path)
+    raw = json.loads(state_path.read_text(encoding="utf-8"))
+    raw["fee_per_leg"] = "not-a-decimal"
+    raw["slippage_bps"] = None
+    state_path.write_text(json.dumps(raw), encoding="utf-8")
+
+    response = _client(tmp_path).get("/api/v1/paper/session")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert Decimal(body["equity"]) == Decimal("0")

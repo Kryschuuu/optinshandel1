@@ -199,3 +199,30 @@ def test_polygon_transport_errors_are_propagated():
     )
     with pytest.raises(HttpRetryableError):
         adapter.get_snapshot("ABC", AS_OF)
+
+
+def test_timestamp_ns_precision_is_exact_and_truncated():
+    """Fix: ns timestamps must map to exact microseconds via integer arithmetic.
+
+    The previous implementation divided through floats
+    (``datetime.fromtimestamp(micros / 1_000_000)``) and rounded sub-microsecond
+    digits, which can shift vendor timestamps forward by a microsecond.
+    """
+    from datetime import timedelta
+
+    from app.data_layer.polygon import _timestamp
+
+    # Sub-microsecond digits are truncated, never rounded forward.
+    assert _timestamp(1_768_491_600_123_456_789, "ts", unit="ns") == datetime(
+        2026, 1, 15, 15, 40, 0, 123456, tzinfo=UTC
+    )
+    # Exact microsecond boundary stays exact.
+    assert _timestamp(1_768_491_600_123_456_000, "ts", unit="ns") == datetime(
+        2026, 1, 15, 15, 40, 0, 123456, tzinfo=UTC
+    )
+    # Millisecond unit keeps working.
+    assert _timestamp(1_768_491_600_123, "ts", unit="ms") == datetime(
+        2026, 1, 15, 15, 40, 0, 123000, tzinfo=UTC
+    )
+    # One nanosecond past the epoch truncates to the epoch second, not below it.
+    assert _timestamp(1, "ts", unit="ns") == datetime(1970, 1, 1, tzinfo=UTC) + timedelta(0)

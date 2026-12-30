@@ -2,11 +2,11 @@
 
 ## Event-Modell
 
-`BacktestEngine` sortiert `MarketSnapshot` nach `as_of` und simuliert maximal eine offene Campaign nach der anderen. Entry verwendet die Limit-Preise des Intents; Exit verwendet Bid für SELL und Ask für BUY. Adverse Slippage wird auf Entry und Exit angewendet. Fees werden pro Leg auf Entry und Exit berechnet.
+`BacktestEngine` sortiert `MarketSnapshot` nach `as_of` und simuliert maximal eine offene Campaign nach der anderen. Entry verwendet die Limit-Preise des Intents; Exit verwendet Bid für SELL und Ask für BUY. Adverse Slippage wird auf Entry und Exit angewendet. Fees werden pro Leg auf Entry und Exit berechnet. Jedes geöffnete Ticket erhöht `campaign_step`, so dass Stage-Limits (z. B. `max_campaign_stages` bei AMP 1-2-2) im Backtest tatsächlich greifen.
 
 Falls am finalen Snapshot Exit-Quotes fehlen, werden Entry-Preise als Fallback verwendet. Der Trade und `metadata.missing_exit_quotes` kennzeichnen diese Annahme. Es wird kein Zukunftsquote verwendet.
 
-Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-, Margin- oder Steuer-Accounting. Daily P&L wird pro Event zurückgesetzt; Drawdown wird über den Running Peak berechnet.
+Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-, Margin- oder Steuer-Accounting. Daily P&L wird pro Kalendertag zurückgesetzt (Gemessen gegen die Equity am Tagesstart, so dass das Risk-Gate-Limit `DAILY_LOSS_LIMIT` im Backtest wirksam ist); Drawdown wird über den Running Peak berechnet.
 
 ## Metriken
 

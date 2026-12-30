@@ -1,6 +1,6 @@
 # Optinshandel1 — Alpha Options Research & Execution
 
-**Version:** `0.1.0-alpha.2`
+**Version:** `0.1.0-alpha.3`
 
 **Status:** Alpha / Research & Sandbox
 
@@ -82,7 +82,7 @@ Der Stresstest verändert die bereits simulierten Trade-Outcomes: `crash` subtra
 
 ## 2. Paper-Session und TUI
 
-Die Paper-Session spielt Snapshots Schritt für Schritt durch Strategie, Risk-Gate und einen Paper-Broker. Standard ist der Sandbox-Broker (In-Memory, ohne Keys). Mit `--broker alpaca` (opt-in, siehe Abschnitt 8) gehen Orders an die **Alpaca-Paper-API** (`paper-api.alpaca.markets`, nur `PK`-Keys). Kosten sind konfigurierbar: `--fee-per-leg` (Fee je Leg auf Entry und Exit, Default `0`) und `--slippage-bps` (adverse Slippage, Default `0`); Defaults `0` entsprechen dem bisherigen, kostenfreien Verhalten. Die Session ist resumbar: Der Zustand (offene Position, Trades, Cash, Equity) wird in eine JSON-Datei geschrieben; ein erneuter Lauf mit denselben Daten setzt die Session fort, ohne Snapshots doppelt zu verarbeiten. Alle Entscheidungen landen zusätzlich im SQLite-Audit-Log.
+Die Paper-Session spielt Snapshots Schritt für Schritt durch Strategie, Risk-Gate und einen Paper-Broker. Standard ist der Sandbox-Broker (In-Memory, ohne Keys). Mit `--broker alpaca` (opt-in, siehe Abschnitt 8) gehen Orders an die **Alpaca-Paper-API** (`paper-api.alpaca.markets`, nur `PK`-Keys). Kosten sind konfigurierbar: `--fee-per-leg` (Fee je Leg auf Entry und Exit, Default `0`) und `--slippage-bps` (adverse Slippage, Default `0`); Defaults `0` entsprechen dem bisherigen, kostenfreien Verhalten. Die Session ist resumbar: Der Zustand (offene Position, Trades, Cash, Equity, aktiver Kill-Switch) wird in eine JSON-Datei geschrieben; ein erneuter Lauf mit denselben Daten setzt die Session fort, ohne Snapshots doppelt zu verarbeiten — abweichende Mandatswerte (Equity, Risk-Budget, Quantity, Account) werden abgelehnt. Teilfills halten die Position offen, statt sie zu Modellpreisen zu buchen. Alle Entscheidungen landen zusätzlich im SQLite-Audit-Log.
 
 ```bash
 python -m app paper --strategy playbook3535 \
@@ -100,7 +100,7 @@ python -m app paper --broker sandbox --data examples/my_snapshots.json --fresh
 
 Handrechnung für das Beispiel (1 Put, Entry Bid 1.80, Exit Ask 0.44, 100 Shares je Kontrakt): ohne Kosten realisiert **136.00**; mit `--fee-per-leg 1` **134.00** (2 Fees); mit `--slippage-bps 100` **133.76** (Entry 1.782 → 178.20, Exit 0.4444 → 44.44; Slippage-Kosten 2.24); mit beidem **131.76**. Der Report setzt `fees_modeled`/`slippage_modeled` entsprechend der tatsächlich aktiven Kosten.
 
-Semantik wie im Backtester: maximal eine offene Campaign; Positionen mit Profit-Target (`playbook3535`: 65 %) werden geschlossen, sobald die Schlusskurse das Ziel erreichen (Rückkauf zum Ask). Die TUI zeigt dieselbe Session interaktiv (Step `s`, Play/Pause `p`, Reset `r`, Kill-Switch `k`, Quit `q`) und braucht das optionale Extra:
+Semantik wie im Backtester: maximal eine offene Campaign; Positionen mit Profit-Target (`playbook3535`: 65 %) werden geschlossen, sobald die Schlusskurse das Ziel erreichen (Rückkauf zum Ask). Die TUI zeigt dieselbe Session interaktiv (Step `s`, Play/Pause `p`, Reset `r` **mit doppelter Bestätigung und Audit-Eintrag**, Kill-Switch `k` — ebenfalls auditiert, Quit `q`) und braucht das optionale Extra:
 
 ```bash
 pip install -e '.[tui]'
@@ -151,7 +151,7 @@ ExecutionEngine -> SHADOW_PAPER | PAPER | TINY_LIVE | LIVE
         v                              |       +-> SandboxBrokerAdapter (paper only)
 AuditLog (JSONL / SQLite / Memory)     |       +-> production adapter (explicit implementation)
         |
-        +-> AlertSink (logging / webhook)
+        +-> Reconciliation / Health / Metrics
 
 ResearchAgent -> RegimeClassifier / ResearchTool / MCPClient
               -> Backtest-/Screener-Orchestrierung / JSON-Vorschlag
@@ -164,11 +164,11 @@ Module:
 |---|---|
 | `src/app/data_layer/` | Markt-/Optionsdaten, IV/HV und Earnings-Kontexte, Point-in-Time-Cache, Regime-Classifer |
 | `src/app/research_agent/` | Tool-/MCP-Grenze, Hypothesen-Orchestrierung, Anti-Overfitting-Guardrails |
-| `src/app/risk_gate/` | Deterministische Limits, Fractional Kelly, globaler Kill-Switch |
-| `src/app/execution_engine/` | Risk-Validierung, Shadow/Paper/Live-Gate, Idempotency, Timeout/Reprice, Reconciliation, GTC-Planer |
-| `src/app/audit_monitor/` | Hash-kettige JSONL-/SQLite-Logs, Slippage, Alerts |
+| `src/app/risk_gate/` | Deterministische Limits, globaler Kill-Switch |
+| `src/app/execution_engine/` | Risk-Validierung, Shadow/Paper/Live-Gate, Idempotency, Timeout/Reprice, Reconciliation |
+| `src/app/audit_monitor/` | Hash-kettige JSONL-/SQLite-Logs, Slippage |
 | `src/app/backtest/` | Event-getriebener Backtest, Shadow-Runner, Split-/Stress-Suite |
-| `src/app/api/`, `src/app/worker.py` | FastAPI, Dashboard und Shadow-Batch-Worker |
+| `src/app/api/` | FastAPI und Dashboard |
 
 Die zentralen Pydantic-Verträge liegen in `src/app/schemas.py`: `MarketRegime`, `TradeIntent`, `RiskDecision`, `ExecutionReport`, `AuditEvent` sowie `OptionQuote`, `AccountState`, `RiskContext`, `Fill` und weitere.
 
@@ -192,21 +192,7 @@ Die Standards sind konservative Alpha-Defaults, keine Markt- oder Broker-Empfehl
 | Agenten-Loops | Revenge-Roll, Martingale, Doubling; aktiver unklassifizierter Loop | `AGENT_LOOP_*` |
 | Globale Kill-Switch | manuell aktiviert | `KILL_SWITCH_ACTIVE` |
 
-Fehlende Account-, Regime- oder Quote-Daten, unvollständige Snapshots, mehrdeutige Quotes, ungültige Bid/Ask und Quote-Mismatches sind Fail-Closed-Fälle. Das Gate verändert Context oder Intent nicht. `RiskGate.require_allowed()` wirft bei Blockade `RiskBlockedError`.
-
-### Fractional Kelly
-
-`app.risk_gate.fractional_kelly_sizer` berechnet:
-
-```text
-b = avg_win / avg_loss
-full_kelly = max(0, win_rate - (1 - win_rate) / b)
-fractional_kelly = min(full_kelly, kelly_cap) * fractional
-risk_budget = min(equity * fractional_kelly, max_risk_per_trade)
-units = floor(risk_budget / (avg_loss * contract_multiplier))
-```
-
-Negative Expectancy, ungültige Statistiken oder Division durch null ergeben null Contracts. Das Sizing ist bewusst geclamped und ersetzt keine manuelle Risikoentscheidung.
+Fehlende Account-, Regime- oder Quote-Daten, unvollständige Snapshots, mehrdeutige Quotes, ungültige Bid/Ask und Quote-Mismatches sind Fail-Closed-Fälle. Frische wird gegen `evaluated_at` geprüft (falls gesetzt, sonst `max(created_at, Snapshot-Zeit)`) — ein Intent, der mit alten Daten gebaut wurde, wird beim späteren Gate-Lauf als `STALE_*`/`INTENT_EXPIRED` abgelehnt. Das Gate verändert Context oder Intent nicht. `RiskGate.require_allowed()` wirft bei Blockade `RiskBlockedError`. Die absolute Trade-Grenze `max_trade_risk_amount` ist optional über `OPTINSHANDEL_RISK_MAX_TRADE_RISK_AMOUNT` konfigurierbar.
 
 ### Globaler Kill-Switch
 
@@ -242,7 +228,7 @@ Aktivierung blockiert neue Intents und macht `/health/ready` nicht bereit. Reset
 - Benötigt `IV / 20d HV >= 1`, prüft Tail-Risiko und überspringt Earnings-Konflikte.
 - Red-Day-Skalierung ist standardmäßig `0.5 * base_quantity`, abgerundet auf ganze Contracts; weniger als ein Contract bedeutet kein Trade. Es gibt kein Martingale/Verdoppeln.
 - Cash-Cap und Worst-Case-Short-Put-Verlust (`strike * multiplier - Entry-Credit`, ohne Fees/Assignment-Kosten) begrenzen die Menge.
-- `profit_target_pct=0.65` und GTC: Das Exit-Ziel ist **65 % des ursprünglichen Credits realisiert**, also 35 % Rest-Credit. `ProfitTargetPlanner` benötigt explizite Referenzpreise und erzeugt einen deterministischen Exit-Intent.
+- `profit_target_pct=0.65` und GTC: Das Exit-Ziel ist **65 % des ursprünglichen Credits realisiert**, also 35 % Rest-Credit. Die Paper-Session erzeugt den Exit-Intent selbst aus den aktuellen Quotes (GTC-Limit, Reprice statt Doppel-Order, wenn der Broker das unterstützt).
 
 Beide Strategien sind Research-/Paper-Vorlagen. Sie sind noch keine live-zertifizierten Strategien. Details: [docs/STRATEGIES.md](docs/STRATEGIES.md).
 
@@ -262,7 +248,7 @@ Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-/Marg
 
 ## 8. Adapter und Credentials
 
-Alpha-Stand (`0.1.0-alpha.2`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
+Alpha-Stand (`0.1.0-alpha.3`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
 
 | Kategorie | Name | Aktivierung | Keys (nur Umgebung) |
 |---|---|---|---|
@@ -295,7 +281,7 @@ Eine Promotion ist manuell und nicht automatisch:
 
 1. **Daten:** Punkt-in-Time-Reconciliation, vollständige Quotes/Earnings, keine Lookahead-Verletzung.
 2. **Research:** chronologischer Out-of-Sample-Split, Parameter-Guardrails, Crash-/Spike-Stresstests und Kosten-/Tail-Analyse.
-3. **Shadow:** Intent-/Risk-Parität über mehrere Regime; keine Broker-Calls; Audit und Alerts funktionieren.
+3. **Shadow:** Intent-/Risk-Parität über mehrere Regime; keine Broker-Calls; die Audit-Kette verifiziert.
 4. **Deterministic Gates:** Unit-/Integrationstests für fehlende Daten, Earnings, Drawdown, Daily Loss, Liquidität, Cash-Cap und Agenten-Loops müssen grün sein.
 5. **Broker-Validierung:** echter Non-Paper-Adapter, Margin-/Worst-Case-Prüfung, Idempotency-, Timeout-, Reprice- und Reconciliation-Tests in einer kontrollierten Umgebung.
 6. **Freigabe:** Config `TINY_LIVE`/`LIVE`, `live_approved=true`, eindeutiger `live_approval_reference`, deterministischer `LiveValidation`-Receipt und Notional-Cap. Tiny-Live darf nicht zu Live eskaliert werden, ohne neue Freigabe.
@@ -333,4 +319,4 @@ Weitere Dokumente:
 
 ## 11. Version und Lizenz
 
-Alpha `0.1.0-alpha.2` (Paper-Trading-Stufe: Polygon-Datenfeed, Alpaca-Paper-Broker, Kosten-/Margin-Modell, Dashboard). Vorheriger Stand `0.1.0-alpha.1`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.
+Alpha `0.1.0-alpha.3` (Paper-Trading-Stufe: Polygon-Datenfeed, Alpaca-Paper-Broker, Kosten-/Margin-Modell, Dashboard). Vorheriger Stand `0.1.0-alpha.2`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.

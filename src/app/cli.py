@@ -60,14 +60,10 @@ def _backtest(args) -> None:
     strategy = create_strategy(args.strategy)
     suite = BacktestSuite(
         strategy,
-        slippage_bps=Decimal(args.slippage_bps),
-        fee_per_leg=Decimal(args.fee_per_leg),
+        slippage_bps=_decimal_arg(args.slippage_bps, "--slippage-bps", minimum=Decimal("0")),
+        fee_per_leg=_decimal_arg(args.fee_per_leg, "--fee-per-leg", minimum=Decimal("0")),
     )
-    run_kwargs = {
-        "initial_equity": Decimal(args.initial_equity),
-        "risk_budget": Decimal(args.risk_budget),
-        "base_quantity": Decimal(args.base_quantity),
-    }
+    run_kwargs = _run_args(args)
     snapshots = _snapshots(args)
     if args.out_of_sample:
         if not args.train_end:
@@ -85,7 +81,7 @@ def _backtest(args) -> None:
         result = suite.run_and_stress(
             snapshots,
             scenario=args.stress_scenario,
-            shock_pct=Decimal(args.stress_shock_pct),
+            shock_pct=_decimal_arg(args.stress_shock_pct, "--stress-shock-pct", minimum=Decimal("0")),
             **run_kwargs,
         )
     else:
@@ -95,12 +91,7 @@ def _backtest(args) -> None:
 
 def _shadow(args) -> None:
     strategy = create_strategy(args.strategy)
-    result = ShadowRunner(strategy).run(
-        _snapshots(args),
-        initial_equity=Decimal(args.initial_equity),
-        risk_budget=Decimal(args.risk_budget),
-        base_quantity=Decimal(args.base_quantity),
-    )
+    result = ShadowRunner(strategy).run(_snapshots(args), **_run_args(args))
     _write_result(result, args.output)
 
 
@@ -112,6 +103,29 @@ def _decimal_arg(value: str, name: str, *, minimum: Decimal | None = None) -> De
     if not number.is_finite() or (minimum is not None and number < minimum):
         raise ValueError(f"Invalid {name}: must be a finite number >= {minimum}")
     return number
+
+
+def _float_arg(value: str, name: str, *, minimum: float) -> float:
+    try:
+        number = float(value)
+    except ValueError as exc:
+        raise ValueError(f"Invalid {name}: {value!r} is not a number") from exc
+    if number != number or number in (float("inf"), float("-inf")) or number < minimum:
+        raise ValueError(f"Invalid {name}: must be a finite number >= {minimum}")
+    return number
+
+
+def _run_args(args) -> dict:
+    """Validated initial_equity/risk_budget/base_quantity shared by backtest, shadow, paper and TUI."""
+    return {
+        "initial_equity": _decimal_arg(
+            args.initial_equity, "--initial-equity", minimum=Decimal("0.01")
+        ),
+        "risk_budget": _decimal_arg(args.risk_budget, "--risk-budget", minimum=Decimal("0.01")),
+        "base_quantity": _decimal_arg(
+            args.base_quantity, "--base-quantity", minimum=Decimal("0.01")
+        ),
+    }
 
 
 def _paper(args) -> None:
@@ -149,9 +163,7 @@ def _paper(args) -> None:
     try:
         session = PaperSession(
             create_strategy(args.strategy),
-            initial_equity=_decimal_arg(args.initial_equity, "--initial-equity"),
-            risk_budget=_decimal_arg(args.risk_budget, "--risk-budget"),
-            base_quantity=_decimal_arg(args.base_quantity, "--base-quantity"),
+            **_run_args(args),
             fee_per_leg=_decimal_arg(args.fee_per_leg, "--fee-per-leg", minimum=Decimal("0")),
             slippage_bps=_decimal_arg(args.slippage_bps, "--slippage-bps", minimum=Decimal("0")),
             settings=settings,
@@ -170,6 +182,8 @@ def _paper(args) -> None:
 
 
 def _tui(args) -> None:
+    run_kwargs = _run_args(args)
+    interval = _float_arg(args.interval, "--interval", minimum=0.001)
     snapshots = _snapshots(args)
     try:
         from app.tui import run_paper_tui
@@ -182,10 +196,8 @@ def _tui(args) -> None:
     run_paper_tui(
         create_strategy(args.strategy),
         snapshots,
-        initial_equity=Decimal(args.initial_equity),
-        risk_budget=Decimal(args.risk_budget),
-        base_quantity=Decimal(args.base_quantity),
-        autoplay_interval=float(args.interval),
+        **run_kwargs,
+        autoplay_interval=interval,
     )
 
 

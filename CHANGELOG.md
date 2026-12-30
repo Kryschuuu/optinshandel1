@@ -2,6 +2,40 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.3] - 2026-12-30
+
+Fehlerbehebungs-/Härtungs-Release auf Basis eines Code-Audits: Jeder Fix ist durch einen eigenen, isoliert lauffähigen Test abgesichert. Suite nach dem Release: **175 passed, 2 skipped** (Live-Smoke ohne Keys), Coverage **89 %**.
+
+### Fixed
+
+- **Single-Leg-`position_intent`** (`alpaca_paper.py`): Ein-Bein-Orders (auch BUY-to-close) senden jetzt korrekt `position_intent=open_to_close` (bzw. `sell_to_open`/`buy_to_close`); Multi-Leg-Spreads bleiben `mleg`.
+- **Order-Timeout** (`alpaca_paper.py`): `submit_order` akzeptiert `timeout_seconds` und nutzt konfigurierte Timeouts statt eines festen 5-s-Werts (`BrokerTimeout` trägt weiterhin die stabile Client-Order-ID).
+- **Risk-Gate-Frische gegen Entscheidungszeitpunkt**: `TradeIntent.evaluated_at` (optional) ist Referenz für Frische- und Expiry-Prüfung (`STALE_*`, `INTENT_EXPIRED`); ohne das Feld gilt `max(created_at, Snapshot-Zeit)`. Ein mit alten Daten gebauter Intent wird beim späteren Gate-Lauf fail-closed abgelehnt, nicht mehr ALLOW.
+- **State-Restore-Härtung** (`paper_session.py`, `kill_switch.py`): `restore_state` lehnt abweichende Mandatswerte (`account_id`, `initial_equity`, `risk_budget`, `base_quantity`) und nicht-finite Dezimalwerte ab; ein persistierter aktiver Kill-Switch wird reaktiviert (`KillSwitch.restore`), inkl. Legacy-Fallback über `metadata.kill_switch_active`.
+- **Teilfills nicht mehr als Schluss gebucht** (`paper_session.py`): Ein Exit mit `PARTIALLY_FILLED` (oder „FILLED" ohne vollständige Fills) hält die Position und Working-Order offen — kein Modell-Preis-Buchung, keine Doppel-Order; der vollständige Fill schließt die Position genau einmal.
+- **Polygon-Zeitstempel exakt** (`polygon.py`): ns/ms-Konvertierung jetzt über reine Integer-/Decimal-Arithmetik ohne Float-Roundtrip; Sub-Mikrosekunden werden getrunken, nie aufgerundet.
+- **`max_trade_risk_amount` konfigurierbar** (`config.py`): das dokumentierte absolute Trade-Limit war über `Settings`/`risk_config()` nicht erreichbar; jetzt über `OPTINSHANDEL_RISK_MAX_TRADE_RISK_AMOUNT` (validiert `gt 0`).
+- **Dashboard-Endpoint robust** (`api/main.py`): nicht-numerische `fee_per_leg`/`slippage_bps` in einem State-File führen zu einem definierten Fallback (0) statt HTTP 500.
+- **Bounded Intent-Registry** (`execution_engine/engine.py`, `alpaca_paper.py`): `_intents`-Speicher evictet älteste Einträge (Cap 512) — kein ungebundenes Wachstum mehr in Langläufen; Fehlende Intents nach Restart melden weiter `FILL_MAPPING_REQUIRES_INTENT`.
+- **404-Erkennung über `status_code`** (`alpaca_paper.py`): Not-Found-Behandlung nutzt den strukturierten HTTP-Status statt String-Matching auf `"HTTP 404"` in der Meldung.
+- **Audit-Append O(1)** (`jsonl.py`, `sqlite.py`): Appends prüfen nur noch Chain-Tip-Linkage + Event-Hash; das komplette Re-Verifizieren aller Events (JSONL) bzw. Re-Laden und Re-Verifizieren aller Zeilen (SQLite) pro Append war O(n²). `verify()` bleibt als explizite Vollprüfung.
+- **Backtest-Kampagnen-Semantik** (`backtest/engine.py`): `campaign_step` wird jetzt je geöffnetem Ticket weitergezählt (Stage-Limits wie `CAMPAIGN_STAGE_LIMIT` greifen), und Daily P&L wird pro Kalendertag statt pro Event zurückgesetzt, so dass `DAILY_LOSS_LIMIT` im Backtest wirksam ist.
+- **TUI-Reset doppelt bestätigt und auditiert** (`tui.py`): Reset (`r`) erfordert eine zweite Bestätigung, wird als `session.manual_reset` auditiert; Kill-Switch-Aktivierung/-Reset aus der TUI werden als `kill_switch.activated`/`kill_switch.reset` auditiert (wie die API).
+- **CLI-Validierung** (`cli.py`): `backtest`, `shadow`, `worker`, `paper` und `tui` validieren alle numerischen Argumente (`--initial-equity`, `--risk-budget`, `--base-quantity`, `--slippage-bps`, `--fee-per-leg`, `--stress-shock-pct`, `--interval`) auf endlich/gewünschte Minima und melden Verletzungen als einzeilige `error:`-Meldung ohne Traceback.
+
+### Removed
+
+- Toter Code ohne Produktionsaufrufer entfernt (jeweils mit Tests/Doku): `AlertDispatcher`/`AlertSink`/`WebhookAlertSink`/`LoggingAlertSink` (entfernt auch die SSRF-Prüflast unbevalidierter Webhook-URLs), `ShadowWorker` (`app/worker.py`), `ProfitTargetPlanner` (`execution_engine/gtc.py`), `fractional_kelly_sizer`/`size_position` (`risk_gate/sizing.py`), `reload_settings` (`config.py`). Alerting läuft in Alpha über Dashboard, `/health*`, `/metrics` und Audit-Events; GTC-Exit-Intents erzeugt die PaperSession selbst.
+
+### Changed
+
+- Doku bereinigt und synchron gehalten: README (Architektur-Diagramm/Modul-Tabelle, Risk-Gate-Frische via `evaluated_at`, TUI-Reset-Semantik, Partfill-/Resume-Verhalten), `docs/ARCHITECTURE.md`, `docs/ADAPTERS.md` (Alerts), `docs/STRATEGIES.md` (65-%-GTC-Exit), `docs/BACKTESTING.md` (Daily P&L pro Kalendertag, `campaign_step`), `docs/RISK_GATE.md`, `docs/RUNBOOK.md` (Promotion-Kriterien stehen im README Abschnitt 9), `docs/ASSUMPTIONS_AND_RISKS.md`, `docs/INCIDENT_RESPONSE.md`, `.env.example` (neues optionales Risk-Limit).
+- Versionierung auf `0.1.0-alpha.3` (README, `docs/ADAPTERS.md`, `pyproject.toml`, `VERSION`); Changelog-Korrektur: die alpha.2-Suite hatte 148 passed (nicht 150).
+
+### Tests
+
+- 27 neue bzw. angepasste Tests je Fix (Timeout, `position_intent`, Frische/Expiry, Restore/Kill-Switch, Teilfills, ns-Timestamps, Risk-Limit-Wiring, Dashboard-500, Intent-Registry-Eviction, 404-Statuscode, Audit-O(1) + Tamper-Checks, Campaign-Step/Daily-PnL, TUI-Bestätigung/Audit, CLI-Validierung). Gesamt: 175 passed, 2 skipped; `ruff check src tests` sauber.
+
 ## [0.1.0-alpha.2] - 2026-12-30
 
 ### Added
@@ -38,7 +72,7 @@ Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/)
 - `load_state_file` verweigert State eines anderen `broker_kind` (kein Vermischen von Sandbox- und Alpaca-State).
 - `--broker alpaca` ohne `--data` bzw. `--feed polygon` endet mit Exit 1 vor jedem Netzwerkzugriff.
 - Ein Testfall nutzt `get_settings()`-Cache-Reset (`tests/conftest.py`), damit env-abhängige Tests isoliert laufen.
-- Neue Tests: `tests/test_alpaca_diagnostics.py` (12 Tests: Demo-Refusal, Fehlercode-Sichtbarkeit, Retry ohne Duplikat, State-Resume, Preflight, CLI). Suite: 150 passed, 2 skipped (Live-Smoke ohne Keys).
+- Neue Tests: `tests/test_alpaca_diagnostics.py` (12 Tests: Demo-Refusal, Fehlercode-Sichtbarkeit, Retry ohne Duplikat, State-Resume, Preflight, CLI). Suite: 148 passed, 2 skipped (Live-Smoke ohne Keys).
 
 - CLI meldet fehlende Keys, Live-Endpunkte, Vendor-Fehler und ungültige Kostenwerte als einzeilige `error:`-Meldung mit Exit 1 statt Traceback.
 

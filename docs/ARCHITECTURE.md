@@ -15,7 +15,7 @@ MarketDataAdapter
   -> ExecutionEngine.execute()
   -> BrokerAdapter (nur PAPER oder freigegebener Live-Modus)
   -> ExecutionReport / Fill
-  -> AuditLog / AlertSink / Reconciliation
+  -> AuditLog / Reconciliation / Health
 ```
 
 ResearchAgent kann Regime klasifizieren, ResearchTools/MCP-Clients aufrufen und Backtest-Spezifikationen orchestrieren. Er erhält keinen ExecutionEngine- oder BrokerAdapter-Referenz und kann keine Live-Freigabe erzeugen.
@@ -40,9 +40,9 @@ ResearchAgent kann Regime klasifizieren, ResearchTools/MCP-Clients aufrufen und 
 ### risk_gate
 
 - `RiskGate` ist deterministisch für einen gegebenen Context und einen gegebenen Kill-Switch-Zustand.
-- `RiskConfig` validiert Limits beim Aufbau.
-- `KillSwitch` ist thread-sicher und manuell resetbar.
-- `fractional_kelly_sizer` ist ein reines Sizing-Werkzeug mit Whole-Contract-Ergebnis.
+- `RiskConfig` validiert Limits beim Aufbau; die optionale absolute Trade-Grenze `max_trade_risk_amount` kommt aus `OPTINSHANDEL_RISK_MAX_TRADE_RISK_AMOUNT`.
+- `KillSwitch` ist thread-sicher, manuell resetbar und kann aus einem persistierten Session-State restauriert werden (`restore`).
+- Positionsgrößen kommen aus der Strategie (Risk-Budget-Cap, Whole-Contracts); ein separates Sizing-Modul (früher `fractional_kelly_sizer`) wurde entfernt.
 
 ### execution_engine
 
@@ -51,8 +51,8 @@ ResearchAgent kann Regime klasifizieren, ResearchTools/MCP-Clients aufrufen und 
 - `PAPER` verlangt einen Paper-Broker.
 - `TINY_LIVE` und `LIVE` verlangen exakt den konfigurierten Modus, Config-Freigabe, deterministischen Validierungs-Receipt, Non-Paper-Broker und Notional-Cap.
 - `BrokerAdapter` definiert submit/get/cancel/reprice. `SandboxBrokerAdapter` ist paper-only.
-- `ProfitTargetPlanner` erzeugt GTC-Exit-Intents aus expliziten Referenzpreisen.
 - `AlpacaPaperBrokerAdapter` (`alpaca_paper.py`): paper-only REST-Adapter mit hartem Host-/Key-Riegel, stabiler `client_order_id`, Reconcile über Order-ID/Client-ID, Reprice per PATCH (Ersatzorder-ID). `create_broker_adapter` (`factory.py`) wählt explizit `sandbox` (Default) oder `alpaca`.
+- GTC-Exit-Intents erzeugt die `PaperSession` selbst aus aktuellen Quotes (Profit-Target 65 % Rest-Credit); ein separater Planer wurde entfernt.
 - `ExecutionEngine.reprice` (PAPER-only) geht durch RiskGate und Audit; der Kill-Switch blockiert auch diesen Pfad.
 
 ### data_layer (Marktdaten)
@@ -66,14 +66,12 @@ ResearchAgent kann Regime klasifizieren, ResearchTools/MCP-Clients aufrufen und 
 - `AuditLog`: `append_event`, `list_events`, `verify`.
 - JSONL und SQLite implementieren eine SHA-256-Hash-Chain. Memory ist für Tests/Embedding.
 - `calculate_slippage` unterscheidet Expected Fill, Actual Fill und ursprüngliches Limit.
-- `AlertSink` wird durch Logging oder einen explizit konfigurierten Webhook implementiert.
+- Automatisches Alerting (Webhook/Logging-Sinks) wurde entfernt; Alerting läuft über Dashboard, `/health*`, `/metrics` und die Audit-Events.
 
 ### backtest und worker
 
-- `BacktestEngine`: Campaign-Level-Event-Simulation mit Kosten und Risiko-Gate.
-- `ShadowRunner`:Strategy-/Risk-/Execution-Fluss ohne Broker.
-- `BacktestSuite`: echte chronologische Splits und dokumentierte Trade-Outcome-Stresstests.
-- `ShadowWorker`: batch-orientierte Shadow-Schnittstelle; keine Live-Queue.
+- `BacktestEngine`: Campaign-Level-Event-Simulation mit Kosten und Risiko-Gate. Daily P&L wird pro Kalendertag gemessen; jedes geöffnete Ticket zählt als `campaign_step`, so dass Stage-Limits (AMP 1-2-2) aktiv sind.
+- `ShadowRunner`: Strategy-/Risk-/Execution-Fluss ohne Broker (auch für den CLI-Befehl `worker`); keine Live-Queue. Ein separates `ShadowWorker`-Modul wurde entfernt.
 
 ## Persistenz und Integrität
 

@@ -380,3 +380,94 @@ def test_cancel_filled_order_is_idempotent_no_delete_sent():
     adapter._orders["order-alpaca-001"] = adapter._map_order(filled, _sell_put_intent())
     adapter.cancel_order("order-alpaca-001")
     assert fake.count("DELETE") == 0
+
+
+def test_single_leg_order_sets_position_intent_for_open_and_close():
+    created = _fixture("alpaca_order_new.json")
+
+    def handler(method, path, params, body):
+        if method == "GET":
+            return HttpResponse(404, "")
+        return HttpResponse(200, json.dumps(created))
+
+    fake = FakeAlpaca(handler)
+    adapter = _adapter(fake)
+    adapter.submit_order(_sell_put_intent(), "intent-alpaca-open")
+    opening = next(call for call in fake.calls if call["method"] == "POST")["body"]
+    assert opening["order_class"] == "simple"
+    assert opening["position_intent"] == "sell_to_open"
+
+    exit_intent = _sell_put_intent("intent-alpaca-close").model_copy(
+        update={
+            "intent_id": "exit-alpaca-1",
+            "legs": [_sell_put_intent().legs[0].model_copy(update={"action": OrderAction.BUY,
+                                                                  "limit_price": Decimal("0.44")})],
+            "metadata": {"paper_profit_target_exit": True},
+        }
+    )
+    adapter.submit_order(exit_intent, "intent-alpaca-close")
+    closing = [call for call in fake.calls if call["method"] == "POST"][-1]["body"]
+    assert closing["order_class"] == "simple"
+    assert closing["position_intent"] == "buy_to_close"
+    assert closing["side"] == "buy"
+
+
+def test_submit_order_uses_configured_timeout_for_order_creation():
+    created = _fixture("alpaca_order_new.json")
+
+    def handler(method, path, params, body):
+        if method == "GET":
+            return HttpResponse(404, "")
+        return HttpResponse(200, json.dumps(created))
+
+    fake = FakeAlpaca(handler)
+    adapter = _adapter(fake, timeout=12.0)
+    adapter.submit_order(_sell_put_intent(), "intent-alpaca-timeout")
+    post = next(call for call in fake.calls if call["method"] == "POST")
+    assert post["timeout"] == 12.0
+    assert adapter.submit_order(_sell_put_intent(), "intent-alpaca-explicit", timeout_seconds=3.0)
+    assert [call for call in fake.calls if call["method"] == "POST"][-1]["timeout"] == 3.0
+
+
+def test_404_detection_uses_status_code_not_message_string():
+    """Fix: 404 handling matched the message text ('HTTP 404') instead of the
+    structured status_code; a status change in wording would break lookups."""
+    from app.execution_engine.alpaca_paper import AlpacaOrderError
+
+    def handler(method, path, params, body):
+        if method == "GET" and path == "/v2/orders:by_client_order_id":
+            # A 500 whose message embeds 'HTTP 404' must NOT be treated as not-found.
+            return HttpResponse(500, "")
+        raise AssertionError(f"unexpected {method} {path}")
+
+    fake = FakeAlpaca(handler)
+    adapter = _adapter(fake)
+    assert AlpacaOrderError("msg", status_code=404).status_code == 404
+    assert AlpacaOrderError("HTTP 404 text", status_code=500).status_code == 500
+    with pytest.raises(AlpacaOrderError) as excinfo:
+        adapter._get_by_client_id("opt1-unknown")
+    assert excinfo.value.status_code == 500
+
+    # A real 404 on the order GET falls back to the client-order-id lookup.
+    created = _fixture("alpaca_order_new.json")
+    created["client_order_id"] = AlpacaPaperBrokerAdapter.client_order_id("intent-404-key")
+
+    def handler2(method, path, params, body):
+        if method == "GET" and path == "/v2/orders/order-404":
+            return HttpResponse(404, "")
+        if method == "GET" and path == "/v2/orders:by_client_order_id":
+            return HttpResponse(200, json.dumps(created))
+        raise AssertionError(f"unexpected {method} {path}")
+
+    adapter2 = _adapter(FakeAlpaca(handler2))
+    resolved = adapter2._resolve_order("order-404")
+    assert resolved["id"] == created["id"]
+    with pytest.raises(KeyError):
+        adapter2b = _adapter(
+            FakeAlpaca(
+                lambda m, p, q, b: HttpResponse(404, "")
+                if m == "GET"
+                else (_ for _ in ()).throw(AssertionError("unexpected"))
+            )
+        )
+        adapter2b._resolve_order("order-really-missing")

@@ -117,3 +117,65 @@ def test_research_agent_orchestrates_tools_without_order_router():
     result = agent.orchestrate_backtest(spec)
     assert result["result"] == {"trades": 2}
     assert result["order_router_called"] is False
+
+
+def test_backtest_advances_campaign_step_for_stage_limited_strategies():
+    """Fix: the engine never passed campaign_step, so AMP 1-2-2's documented
+    stage limit (CAMPAIGN_STAGE_LIMIT) could never fire in a backtest."""
+    from app.strategies import Amp122CampaignStrategy
+
+    strategy = Amp122CampaignStrategy(max_campaign_stages=1)
+    result = BacktestEngine(strategy, apply_risk_gate=True).run(
+        make_demo_snapshots(), initial_equity=Decimal("1000000"), risk_budget=Decimal("20000")
+    )
+    # Entry on day 0 opens stage 0; the next entry would be stage 1 >= limit 1.
+    assert result.total_trades == 1
+    assert any(
+        entry["reason"] == "CAMPAIGN_STAGE_LIMIT" for entry in result.metadata["skipped"]
+    ), result.metadata["skipped"]
+
+
+def test_backtest_daily_pnl_resets_per_calendar_day():
+    """Fix: daily_pnl was reset at every event, so the risk gate's daily-loss
+    limit could never trigger.  It must measure equity against the calendar
+    day's starting equity."""
+    from datetime import timedelta
+
+    from app.risk_gate import RiskGate
+    from app.schemas import AccountState
+
+    snapshots = make_demo_snapshots()
+    # A second snapshot on the FIRST day with worse exit prices: the same-day
+    # close is a loss, and the follow-up entry decision on that day must see a
+    # negative daily_pnl (the previous code reset it to 0 at every event).
+    worse = [
+        quote.model_copy(
+            update={"bid": quote.bid + Decimal("0.10"), "ask": quote.ask + Decimal("0.10")}
+        )
+        for quote in snapshots[0].quotes
+    ]
+    same_day = snapshots[0].model_copy(
+        update={"as_of": snapshots[0].as_of + timedelta(hours=1), "quotes": worse}
+    )
+    snapshots = [snapshots[0], same_day, snapshots[1], snapshots[2]]
+
+    recorded: list[AccountState] = []
+
+    class RecordingGate(RiskGate):
+        def evaluate(self, intent, context):  # noqa: D102
+            recorded.append(context.account)
+            return super().evaluate(intent, context)
+
+    BacktestEngine(create_strategy("playbook3535"), risk_gate=RecordingGate()).run(
+        snapshots, initial_equity=Decimal("1000000"), risk_budget=Decimal("20000")
+    )
+    assert recorded, "the risk gate must see at least one entry decision"
+    assert recorded[0].daily_pnl == 0
+    first_day = [a for a in recorded if a.day_start_equity == Decimal("1000000")]
+    assert len(first_day) >= 2, "there must be more than one decision on the first day"
+    assert any(a.daily_pnl < 0 for a in first_day), [
+        str(a.daily_pnl) for a in first_day
+    ]
+    # The next calendar day starts a fresh daily P&L at zero.
+    next_day = [a for a in recorded if a.day_start_equity != Decimal("1000000")]
+    assert next_day and next_day[0].daily_pnl == 0

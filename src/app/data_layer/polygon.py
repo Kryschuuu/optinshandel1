@@ -26,7 +26,7 @@ import time
 import urllib.parse
 from collections import Counter
 from collections.abc import Callable, Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -115,9 +115,13 @@ def _timestamp(value: Any, field: str, *, unit: str) -> datetime:
     seconds = raw / divisor
     if seconds > Decimal("4102444800"):  # year 2100 guard against wrong units
         raise PolygonDataError(f"Polygon timestamp '{field}' has an unsupported scale")
-    # Use integer microseconds to avoid float artefacts from datetime.fromtimestamp.
-    micros = int((seconds * Decimal("1_000_000")).to_integral_value())
-    return datetime.fromtimestamp(micros / 1_000_000, tz=UTC)
+    # Integer arithmetic only: nanosecond timestamps lose sub-microsecond digits to
+    # rounding, but never gain float rounding errors on the microsecond boundary.
+    whole_seconds, remainder = divmod(raw, divisor)
+    micros = int(remainder * Decimal("1_000_000") // divisor)
+    return datetime(1970, 1, 1, tzinfo=UTC) + timedelta(
+        seconds=int(whole_seconds), microseconds=micros
+    )
 
 
 def _optional_timestamp(value: Any, field: str, *, unit: str) -> datetime | None:
