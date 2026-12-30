@@ -11,17 +11,17 @@ Die Evaluation verwendet keine Zufallszahlen, Netzwerkzugriffe oder Broker-APIs.
 | Regel | Formel / Default | Reason Code |
 |---|---|---|
 | Trade-Risiko | `intent.max_loss / account.equity <= 0.05` | `TRADE_RISK_LIMIT` |
-| Absolute Grenze | optional `max_trade_risk_amount` | `TRADE_RISK_LIMIT` |
+| Absolute Grenze | optional `max_trade_risk_amount` (Env: `OPTINSHANDEL_RISK_MAX_TRADE_RISK_AMOUNT`) | `TRADE_RISK_LIMIT` |
 | Working Capital | `sum(position.capital_at_risk or market_value) + intent.capital_at_risk <= 0.50 * account.working_capital` | `WORKING_CAPITAL_LIMIT` |
 | Cash/Margin | `account.cash - intent.capital_at_risk >= max(0.10 * equity, margin_used)` | `CASH_BUFFER_LIMIT` |
 | Daily Loss | `max(0, -daily_pnl / day_start_equity) >= 0.03` | `DAILY_LOSS_LIMIT` |
 | Lockout | `account.daily_loss_lockout == true` | `DAILY_LOSS_LOCKOUT` |
 | Drawdown | `max(0, (peak_equity - equity) / peak_equity) >= 0.10` | `MAX_DRAWDOWN` |
-| Freshness | Alter <= 900 s und nicht mehr als 1 s in der Zukunft | `STALE_REGIME`, `STALE_ACCOUNT`, `STALE_QUOTE` |
+| Freshness | Alter <= 900 s und nicht mehr als 1 s in der Zukunft, gemessen an `evaluated_at` (falls gesetzt, sonst `max(created_at, Snapshot-Zeit)`) | `STALE_REGIME`, `STALE_ACCOUNT`, `STALE_QUOTE` |
 | Spread | `(ask-bid)/mid <= 0.10`, mid > 0, ask >= bid, ask > 0 | `SPREAD_LIMIT`, `INVALID_QUOTE` |
 | Liquidität | volume >= 10, open_interest >= 20 | `LIQUIDITY_LIMIT` |
 | Earnings | 0–7 Tage vor Leg-Verfall oder 1-Tag-Blackout | `EARNINGS_BLOCK` |
-| Order | nur LIMIT, Intent nicht abgelaufen, Account-ID gleich | `MARKET_ORDER_NOT_ALLOWED`, `INTENT_EXPIRED`, `ACCOUNT_MISMATCH` |
+| Order | nur LIMIT, Intent nicht abgelaufen (Expiry ebenfalls gegen `evaluated_at`), Account-ID gleich | `MARKET_ORDER_NOT_ALLOWED`, `INTENT_EXPIRED`, `ACCOUNT_MISMATCH` |
 | Loops | Revenge-Roll/Martingale/Doubling oder aktiver unklassifizierter Loop | `AGENT_LOOP_BLOCKED`, `AGENT_LOOP_UNCLASSIFIED`, `AGENT_LOOP_LIMIT` |
 | Global | manueller Kill-Switch aktiv | `KILL_SWITCH_ACTIVE` |
 

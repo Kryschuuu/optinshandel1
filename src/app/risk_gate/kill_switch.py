@@ -42,6 +42,23 @@ class KillSwitch:
             self._activated_at = None
             return self.snapshot()
 
+    def restore(
+        self,
+        reason: str,
+        *,
+        actor: str = "state_restore",
+        activated_at: datetime | None = None,
+    ) -> dict:
+        """Rehydrate a persisted active switch (state restore, not an operator action)."""
+        if not reason.strip():
+            raise ValueError("Kill-switch reason cannot be empty")
+        with self._lock:
+            self._active = True
+            self._reason = reason.strip()
+            self._actor = actor
+            self._activated_at = activated_at or self.clock()
+            return self.snapshot()
+
     def snapshot(self) -> dict:
         with self._lock:
             return {

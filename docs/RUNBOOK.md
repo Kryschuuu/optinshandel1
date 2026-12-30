@@ -27,7 +27,7 @@
 
 ## Paper → Shadow → Tiny-Live
 
-Die manuellen Kriterien stehen im README Abschnitt 8. Insbesondere sind Out-of-Sample-, Stress-, Broker-Margin-, Idempotency-, Timeout-/Reprice- und Reconciliation-Tests erforderlich. Tiny-Live benötigt separate Config-Freigabe und deterministischen Validierungs-Receipt. Kein automatisches Upgrade.
+Die manuellen Kriterien stehen im README Abschnitt 9. Insbesondere sind Out-of-Sample-, Stress-, Broker-Margin-, Idempotency-, Timeout-/Reprice- und Reconciliation-Tests erforderlich. Tiny-Live benötigt separate Config-Freigabe und deterministischen Validierungs-Receipt. Kein automatisches Upgrade.
 
 ## Incident Response
 

@@ -25,7 +25,7 @@
 3. **Keine neuen Orders:** Shadow darf zur Diagnose weiterlaufen, aber kein Paper-/Live-Submit durchführen.
 4. **Broker-State reconcilieren:** offene Orders, fills, GTC-Exits und Idempotency-Keys mit `ExecutionEngine.reconcile()` vergleichen. Bei unsicherem State keine neue Order mit gleichem Key senden.
 5. **Audit sichern:** JSONL/SQLite kopieren, Hash-Chain verifizieren und Vorfall/Zeitstempel/Operator dokumentieren. Bei Audit-Ausfall keine Autorisierung für neue Orders.
-6. **Alerts auslösen:** Logging-/Webhook-Sink benachrichtigen; Webhook-Fehler nicht als erfolgreiches Alerting werten.
+6. **Betroffene Stellen benachrichtigen:** Alpha hat kein automatisches Alerting; informiere Operator manuell und dokumentiere die Meldung im Incident-Log.
 
 ## Analyse und Reset
 

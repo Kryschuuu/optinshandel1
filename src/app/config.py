@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     audit_path: str = "var/audit/events.jsonl"
 
     risk_max_risk_per_trade_pct: Decimal = Field(default=Decimal("0.05"), gt=0, le=Decimal("0.10"))
+    risk_max_trade_risk_amount: Decimal | None = Field(default=None, gt=0)
     risk_max_working_capital_pct: Decimal = Field(
         default=Decimal("0.50"), gt=0, le=Decimal("1")
     )
@@ -92,6 +93,7 @@ class Settings(BaseSettings):
     def risk_config(self) -> RiskConfig:
         return RiskConfig(
             max_risk_per_trade_pct=self.risk_max_risk_per_trade_pct,
+            max_trade_risk_amount=self.risk_max_trade_risk_amount,
             max_working_capital_pct=self.risk_max_working_capital_pct,
             min_cash_buffer_pct=self.risk_min_cash_buffer_pct,
             max_daily_loss_pct=self.risk_max_daily_loss_pct,
@@ -110,8 +112,3 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
-
-
-def reload_settings() -> Settings:
-    get_settings.cache_clear()
-    return get_settings()

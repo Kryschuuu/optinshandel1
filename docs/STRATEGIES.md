@@ -52,7 +52,7 @@ Der Short-Put-Verlust wird konservativ bei Underlying=0 minus Entry-Credit gesch
 
 ### 65-%-GTC-Exit
 
-`profit_target_pct=0.65` bedeutet: 65 % des ursprünglichen Credits werden realisiert, 35 % bleiben als Rest-Credit. Der `ProfitTargetPlanner` benötigt eine Referenzpreis-Zuordnung für jedes Option-Symbol. Er skaliert den Referenz-Exit-Basket deterministisch auf den Ziel-Cost und erzeugt opposite Legs mit `TimeInForce.GTC`.
+`profit_target_pct=0.65` bedeutet: 65 % des ursprünglichen Credits werden realisiert, 35 % bleiben als Rest-Credit. Die `PaperSession` erzeugt den GTC-Exit-Intent aus den aktuellen Quotes (Rückkauf zum Ask, opposite Legs mit `TimeInForce.GTC`); unterstützt der Broker Reprice, wird die offene Exit-Order angepasst statt neu gesendet.
 
 Beispiel für einen Short-Put mit Entry-Credit 180: Ziel-Exit-Cost = `180 * (1 - 0.65) = 63`. Fehlende Referenzpreise oder ein nicht positiver Referenz-Basket werden abgelehnt; es werden keine Preise erfunden.
 

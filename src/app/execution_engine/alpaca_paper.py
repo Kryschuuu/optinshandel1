@@ -24,6 +24,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.execution_engine.broker import BrokerRepriceRequired, BrokerTimeout
+from app.execution_engine.engine import IntentRegistry
 from app.execution_engine.schemas import BrokerOrderResult
 from app.schemas import (
     ExecutionStatus,
@@ -229,7 +230,7 @@ class AlpacaPaperBrokerAdapter:
         self._backoff_seconds = backoff_seconds
         self._sleep = sleep or time.sleep
         self._orders: dict[str, BrokerOrderResult] = {}
-        self._intents: dict[str, TradeIntent] = {}
+        self._intents = IntentRegistry()
         self._client_ids: dict[str, str] = {}
 
     @staticmethod
@@ -307,7 +308,7 @@ class AlpacaPaperBrokerAdapter:
                 params={"client_order_id": client_order_id},
             )
         except AlpacaOrderError as exc:
-            if "HTTP 404" in str(exc):
+            if exc.status_code == 404:
                 return None
             raise
         return payload if payload.get("id") else None
@@ -325,6 +326,13 @@ class AlpacaPaperBrokerAdapter:
         closing = bool(
             intent.metadata.get("paper_profit_target_exit") or intent.metadata.get("gtc_profit_target")
         )
+
+        def position_intent_for(action: OrderAction) -> str:
+            side = action.value.lower()
+            if closing:
+                return "buy_to_close" if side == "buy" else "sell_to_close"
+            return "buy_to_open" if side == "buy" else "sell_to_open"
+
         payload: dict[str, Any] = {
             "type": "limit",
             "time_in_force": tif,
@@ -338,6 +346,7 @@ class AlpacaPaperBrokerAdapter:
                     "symbol": leg.option_symbol,
                     "qty": str(leg.quantity),
                     "side": leg.action.value.lower(),
+                    "position_intent": position_intent_for(leg.action),
                     "limit_price": _order_limit_price(intent),
                 }
             )
@@ -351,11 +360,7 @@ class AlpacaPaperBrokerAdapter:
         legs = []
         for leg in intent.legs:
             side = leg.action.value.lower()
-            position_intent = (
-                ("buy_to_close" if side == "buy" else "sell_to_close")
-                if closing
-                else ("buy_to_open" if side == "buy" else "sell_to_open")
-            )
+            position_intent = position_intent_for(leg.action)
             legs.append(
                 {
                     "symbol": leg.option_symbol,
@@ -445,7 +450,7 @@ class AlpacaPaperBrokerAdapter:
                     )
         result = BrokerOrderResult(order_id=order_id, status=status, fills=fills, error=error)
         self._orders[order_id] = result
-        self._intents[order_id] = intent
+        self._intents.remember(order_id, intent)
         client_id = payload.get("client_order_id")
         if isinstance(client_id, str) and client_id:
             self._client_ids[client_id] = order_id
@@ -481,7 +486,7 @@ class AlpacaPaperBrokerAdapter:
         return summary
 
     def submit_order(
-        self, intent: TradeIntent, idempotency_key: str, timeout_seconds: float = 5.0
+        self, intent: TradeIntent, idempotency_key: str, timeout_seconds: float | None = None
     ) -> BrokerOrderResult:
         _validate_instrument(intent)
         client_order_id = self.client_order_id(idempotency_key)
@@ -495,7 +500,7 @@ class AlpacaPaperBrokerAdapter:
                 "/v2/orders",
                 body=payload,
                 ambiguous_order_id=client_order_id,
-                timeout=timeout_seconds,
+                timeout=timeout_seconds if timeout_seconds is not None else self._timeout,
             )
         except AlpacaOrderError as exc:
             # Concurrent retry race: the order was created after our GET.
@@ -510,7 +515,7 @@ class AlpacaPaperBrokerAdapter:
         try:
             return self._request("GET", f"/v2/orders/{urllib.parse.quote(order_id, safe='')}")
         except AlpacaOrderError as exc:
-            if "HTTP 404" not in str(exc):
+            if exc.status_code != 404:
                 raise
         # BrokerTimeout passes the stable client_order_id, not a broker UUID.
         by_client = self._get_by_client_id(order_id)

@@ -16,7 +16,6 @@ from app.execution_engine.factory import (
     BrokerNotConfigured,
     create_broker_adapter,
 )
-from app.execution_engine.gtc import ProfitTargetPlanner
 from app.execution_engine.schemas import BrokerOrderResult
 
 __all__ = [
@@ -31,7 +30,6 @@ __all__ = [
     "BrokerTimeout",
     "ExecutionEngine",
     "IMPLEMENTED_BROKER_ADAPTERS",
-    "ProfitTargetPlanner",
     "SandboxBrokerAdapter",
     "create_broker_adapter",
 ]

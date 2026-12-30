@@ -218,15 +218,19 @@ def create_app(
                 "slippage_to_exit": raw.get("last_slippage_to_exit", "0"),
                 "exit_broker_order_id": open_position.get("exit_broker_order_id"),
             }
-        fee_per_leg = Decimal(str(raw.get("fee_per_leg", "0")))
-        slippage_bps = Decimal(str(raw.get("slippage_bps", "0")))
         try:
+            fee_per_leg = Decimal(str(raw.get("fee_per_leg", "0")))
+            slippage_bps = Decimal(str(raw.get("slippage_bps", "0")))
             equity = (
                 Decimal(str(raw.get("initial_equity", "0")))
                 + Decimal(str(raw.get("realized_pnl", "0")))
                 + Decimal(str(raw.get("last_unrealized", "0")))
             )
         except InvalidOperation:
+            # A state file with non-numeric decimals must degrade gracefully,
+            # not raise a 500 from the dashboard endpoint.
+            fee_per_leg = Decimal("0")
+            slippage_bps = Decimal("0")
             equity = Decimal("0")
         return JSONResponse(
             {

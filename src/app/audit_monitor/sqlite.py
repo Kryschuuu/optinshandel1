@@ -37,12 +37,19 @@ class SQLiteAuditLog:
         ).fetchall()
         return [AuditEvent.model_validate(json.loads(row[0])) for row in rows]
 
+    def _tip_hash(self) -> str:
+        """O(1) chain-tip lookup instead of loading and verifying every row."""
+        row = self._connection.execute(
+            "SELECT event_hash FROM audit_events ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+        return row[0] if row and row[0] else ZERO_HASH
+
     def append_event(self, event: AuditEvent) -> AuditEvent:
         with self._lock:
-            events = self._rows()
-            if not verify_events(events):
-                raise AuditIntegrityError("SQLite audit chain is not intact")
-            previous = events[-1].event_hash if events and events[-1].event_hash else ZERO_HASH
+            # O(1) linkage check: the on-disk chain was verified when it was
+            # written by this adapter and each append validates linkage + hash;
+            # re-verifying every stored event per append is O(n^2).
+            previous = self._tip_hash()
             if event.previous_hash != previous or event.event_hash != event_digest(event):
                 raise AuditIntegrityError("Invalid SQLite audit hash chain event")
             self._connection.execute(
@@ -63,13 +70,11 @@ class SQLiteAuditLog:
         event_id: str | None = None,
     ) -> AuditEvent:
         with self._lock:
-            events = self._rows()
-            previous = events[-1].event_hash if events and events[-1].event_hash else ZERO_HASH
             return self.append_event(
                 prepare_event(
                     event_type=event_type,
                     payload=payload,
-                    previous_hash=previous,
+                    previous_hash=self._tip_hash(),
                     actor=actor,
                     intent_id=intent_id,
                     timestamp=timestamp,

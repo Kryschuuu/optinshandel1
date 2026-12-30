@@ -1,6 +1,6 @@
 # Adapter-Verträge
 
-Stand `0.1.0-alpha.2`. Jede Kategorie hat **genau eine** echte Implementierung; alle anderen Namen sind reserviert und werfen einen actionable Fehler. Die Auswahl erfolgt explizit über Konfiguration, nie implizit.
+Stand `0.1.0-alpha.3`. Jede Kategorie hat **genau eine** echte Implementierung; alle anderen Namen sind reserviert und werfen einen actionable Fehler. Die Auswahl erfolgt explizit über Konfiguration, nie implizit.
 
 ## Übersicht
 
@@ -111,9 +111,9 @@ Ein Agent oder ein Mode-Override kann diese Gates nicht ersetzen. Tiny-Live und 
 
 ## Alerts und Audit
 
-`AuditLog` kann durch JSONL, SQLite, Memory oder einen Postgres-Adapter implementiert werden. LoggingAlertSink und WebhookAlertSink sind vorhanden; ZeroMQ/WebSocket sind Extensions. Alert-Fehler verändern nicht nachträglich einen Order-Result, werden aber als Fehler zurückgemeldet.
+`AuditLog` kann durch JSONL, SQLite, Memory oder einen Postgres-Adapter implementiert werden. Automatisches Alerting (Logging-/Webhook-Sinks) wurde entfernt; Benachrichtigung läuft über Dashboard, `/health*`, `/metrics` und die Audit-Events. ZeroMQ/WebSocket-Alerts sind Extensions.
 
-## Alpaca Paper: Diagnose und Fehlercodes (0.1.0-alpha.2)
+## Alpaca Paper: Diagnose und Fehlercodes (0.1.0-alpha.3)
 
 Ablauf eines Laufs mit `--broker alpaca --data <echte Snapshots>`:
 

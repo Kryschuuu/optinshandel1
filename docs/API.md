@@ -53,7 +53,7 @@ Ohne exakte Bestätigung liefert der Reset `409`. Aktivierung und Reset werden a
 
 `GET /api/v1/paper/session` liest `OPTINSHANDEL_PAPER_STATE_PATH` (Default `var/paper_state.json`), das `python -m app paper` schreibt. Antwort-Status:
 
-- `ok` — Session vorhanden; Felder u. a. `equity`, `realized_pnl`, `unrealized_pnl`, `margin_used` (Alpha-Näherung), `fees_modeled`, `slippage_modeled`, `open_position` (Legs mit Mark), `events`, `trades`, `equity_curve`.
+- `ok` — Session vorhanden; Felder u. a. `equity`, `realized_pnl`, `unrealized_pnl`, `margin_used` (Alpha-Näherung), `fees_modeled`, `slippage_modeled`, `open_position` (Legs mit Mark), `events`, `trades`, `equity_curve`. Nicht-numerische Kosten-/Slippage-Werte in einem State-File degradieren definiert auf 0, statt einen Fehler zu werfen.
 - `no_session` — keine State-Datei.
 - `error` — State nicht lesbar oder unbekannte Version (`STATE_UNREADABLE:<Typ>`, `UNSUPPORTED_STATE_VERSION`); kein Traceback.
 
