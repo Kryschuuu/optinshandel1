@@ -1,4 +1,5 @@
 """Command line entry points for backtest, shadow, worker and API serving."""
+
 from __future__ import annotations
 
 import argparse
@@ -19,6 +20,9 @@ from app.config import get_settings
 from app.data_layer import (
     AdapterNotConfigured,
     MassiveDataError,
+    SourceUnavailableError,
+    SugraMarketDataAdapter,
+    YahooFinanceAdapter,
     create_market_data_adapter,
 )
 from app.execution_engine import (
@@ -70,11 +74,7 @@ def _backtest(args) -> None:
         if not args.train_end:
             raise ValueError("--out-of-sample requires --train-end (ISO datetime)")
         train_end = _parse_iso(args.train_end)
-        test_start = (
-            _parse_iso(args.test_start)
-            if args.test_start
-            else None
-        )
+        test_start = _parse_iso(args.test_start) if args.test_start else None
         result = suite.run_split(
             snapshots, train_end=train_end, test_start=test_start, **run_kwargs
         )
@@ -82,7 +82,9 @@ def _backtest(args) -> None:
         result = suite.run_and_stress(
             snapshots,
             scenario=args.stress_scenario,
-            shock_pct=_decimal_arg(args.stress_shock_pct, "--stress-shock-pct", minimum=Decimal("0")),
+            shock_pct=_decimal_arg(
+                args.stress_shock_pct, "--stress-shock-pct", minimum=Decimal("0")
+            ),
             **run_kwargs,
         )
     else:
@@ -129,6 +131,24 @@ def _run_args(args) -> dict:
     }
 
 
+def _print_rotation(adapter) -> None:
+    """One stderr line: which source served the snapshot and why earlier ones were skipped."""
+    diagnostics = getattr(adapter, "last_diagnostics", None) or {}
+    if "attempts" not in diagnostics:
+        return
+    parts = []
+    for attempt in diagnostics["attempts"]:
+        if attempt["outcome"] == "failed":
+            parts.append(f"{attempt['provider']} failed ({attempt['reason']})")
+        elif attempt["outcome"] == "cooldown":
+            parts.append(f"{attempt['provider']} skipped (cooldown)")
+        elif attempt["outcome"] == "no_data":
+            parts.append(f"{attempt['provider']} returned no data")
+    served = diagnostics.get("served_by") or "none"
+    detail = f" [{'; '.join(parts)}]" if parts else ""
+    print(f"data source: {served}{detail}", file=sys.stderr)
+
+
 def _paper(args) -> None:
     settings = get_settings().model_copy(update={"broker_adapter": args.broker})
     if args.feed == "polygon":  # legacy name of the Massive feed (Polygon.io was renamed)
@@ -140,13 +160,16 @@ def _paper(args) -> None:
             "or --feed massive. The built-in demo uses synthetic symbols that the broker "
             "would reject."
         )
-    if args.feed == "massive":
+    if args.feed in ("massive", "auto"):
         as_of = _parse_iso(args.as_of) if args.as_of else datetime.now(UTC)
-        adapter = create_market_data_adapter("massive", settings=settings)
-        snapshot = adapter.get_snapshot(args.symbol.strip().upper(), as_of)
+        adapter = create_market_data_adapter(args.feed, settings=settings)
+        try:
+            snapshot = adapter.get_snapshot(args.symbol.strip().upper(), as_of)
+        finally:
+            _print_rotation(adapter)
         if snapshot is None:
             raise ValueError(
-                f"Massive returned no point-in-time snapshot for {args.symbol.upper()} "
+                f"{args.feed} returned no point-in-time snapshot for {args.symbol.upper()} "
                 f"at {as_of.isoformat()}"
             )
         snapshots = [snapshot]
@@ -208,23 +231,64 @@ def _print_decision_summary(report) -> None:
 
 
 def _doctor(args) -> None:
-    """Explain, per endpoint, why a live paper run would or would not get data.
+    """Explain, per source and endpoint, why a live run would or would not get data.
 
-    Read-only: GET requests only, no orders. Keys are never printed.
+    Read-only: GET requests only, no orders. Keys are never printed. Sources are probed in
+    the rotation order (OPTINSHANDEL_DATA_PROVIDER_ORDER); a source without its key is
+    shown as skipped, not as an error.
     """
     settings = get_settings()
     symbol = args.symbol.strip().upper()
+    order = [n.strip().lower() for n in settings.data_provider_order.split(",") if n.strip()]
     failures = 0
-    print("Massive (Marktdaten, früher Polygon.io):")
-    if not settings.massive_api_key_value():
-        print("  [FEHLER] kein Key: MASSIVE_API_KEY in .env setzen (POLYGON_API_KEY wird auch gelesen).")
-        failures += 1
-    else:
-        print(f"  Key gesetzt, Host {settings.massive_base_url}")
-        adapter = create_market_data_adapter("massive", settings=settings)
-        for probe in adapter.probe(symbol):  # type: ignore[attr-defined]
+    usable: list[str] = []
+    print(f"Marktdaten-Rotation: {' -> '.join(order)}")
+    for name in order:
+        if name == "massive":
+            title = "Massive (früher Polygon.io)"
+            key_ok = bool(settings.massive_api_key_value())
+            missing = (
+                "kein Key: MASSIVE_API_KEY in .env setzen (POLYGON_API_KEY wird auch gelesen)."
+            )
+            host = settings.massive_base_url
+        elif name == "sugra":
+            title = "Sugra"
+            key_ok = bool(settings.sugra_api_key_value())
+            missing = "kein Key: SUGRA_API_KEY in .env setzen (kostenloser Key: app.sugra.ai)."
+            host = settings.sugra_base_url
+        else:
+            title = "Yahoo Finance (ohne Key, verzögert)"
+            key_ok, missing, host = True, "", "yfinance"
+        print(f"{title}:")
+        if not key_ok:
+            print(f"  [übersprungen] {missing}")
+            continue
+        try:
+            if name == "massive":
+                adapter = create_market_data_adapter("massive", settings=settings)
+            elif name == "sugra":
+                adapter = SugraMarketDataAdapter(
+                    settings.sugra_api_key_value() or "",
+                    base_url=settings.sugra_base_url,
+                    timeout=settings.vendor_timeout_seconds,
+                )
+            else:
+                adapter = YahooFinanceAdapter()
+        except (SourceUnavailableError, ValueError) as exc:
+            print(f"  [FEHLER] {exc}")
+            failures += 1
+            continue
+        print(f"  Host {host}")
+        probes = adapter.probe(symbol)  # type: ignore[attr-defined]
+        for probe in probes:
             print(f"  [{'OK' if probe.ok else 'FEHLER'}] {probe.name}: {probe.detail}")
-            failures += 0 if probe.ok else 1
+        if probes and all(probe.ok for probe in probes):
+            usable.append(name)
+    if usable:
+        print(f"Rotation: erste vollständig nutzbare Quelle für {symbol}: {usable[0]}")
+    else:
+        print(f"Rotation: keine Quelle ist für {symbol} vollständig nutzbar")
+        failures += 1
     print("Alpaca Paper (Broker):")
     if not (settings.alpaca_paper_api_key_value() and settings.alpaca_paper_api_secret_value()):
         print("  [übersprungen] keine Alpaca-Paper-Keys gesetzt (ALPACA_PAPER_API_KEY/_SECRET)")
@@ -354,12 +418,17 @@ def build_parser() -> argparse.ArgumentParser:
     paper.add_argument("--slippage-bps", default="0", help="Adverse slippage in basis points")
     paper.add_argument(
         "--feed",
-        choices=("mock", "massive", "polygon"),
+        choices=("mock", "massive", "polygon", "auto"),
         default="mock",
-        help="Opt-in real market data feed ('massive' requires MASSIVE_API_KEY; 'polygon' = legacy name)",
+        help=(
+            "Opt-in real market data feed. 'massive' requires MASSIVE_API_KEY; 'auto' rotates "
+            "massive -> sugra -> yahoo (OPTINSHANDEL_DATA_PROVIDER_ORDER); 'polygon' = legacy name"
+        ),
     )
-    paper.add_argument("--symbol", default="AAPL", help="Underlying symbol for --feed massive")
-    paper.add_argument("--as-of", help="Point-in-time ISO datetime for --feed massive (default now)")
+    paper.add_argument("--symbol", default="AAPL", help="Underlying symbol for --feed massive/auto")
+    paper.add_argument(
+        "--as-of", help="Point-in-time ISO datetime for --feed massive/auto (default now)"
+    )
     paper.add_argument(
         "--state",
         default="var/paper_state.json",
@@ -398,6 +467,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         AlpacaOrderError,
         BrokerTimeout,
         MassiveDataError,
+        SourceUnavailableError,
         HttpError,
         HttpRetryableError,
     ) as exc:

@@ -1,6 +1,6 @@
 # Optinshandel1 — Alpha Options Research & Execution
 
-**Version:** `0.1.0-alpha.5`
+**Version:** `0.1.0-alpha.6`
 
 **Status:** Alpha / Research & Sandbox
 
@@ -250,12 +250,13 @@ Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-/Marg
 
 ## 8. Adapter und Credentials
 
-Alpha-Stand (`0.1.0-alpha.5`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
+Alpha-Stand (`0.1.0-alpha.6`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
 
 | Kategorie | Name | Aktivierung | Keys (nur Umgebung) |
 |---|---|---|---|
 | Marktdaten | `mock` (Default) | `OPTINSHANDEL_DATA_ADAPTER=mock` | keine |
 | Marktdaten | `massive` (früher Polygon.io) | `OPTINSHANDEL_DATA_ADAPTER=massive` bzw. `--feed massive` | `MASSIVE_API_KEY` (Legacy: `POLYGON_API_KEY`) |
+| Marktdaten (Rotation) | `auto`: massive → sugra → yahoo | `--feed auto` bzw. `OPTINSHANDEL_DATA_ADAPTER=auto` | `MASSIVE_API_KEY`, `SUGRA_API_KEY`; Yahoo ohne Key (`pip install -e .[yahoo]`) |
 | Broker | `sandbox` / `mock` (Default) | `OPTINSHANDEL_BROKER_ADAPTER=sandbox` | keine |
 | Broker | `alpaca` (Alpaca Paper) | `OPTINSHANDEL_BROKER_ADAPTER=alpaca` bzw. `--broker alpaca` | `ALPACA_PAPER_API_KEY` (`PK`-Prefix), `ALPACA_PAPER_API_SECRET` |
 
@@ -322,4 +323,4 @@ Weitere Dokumente:
 
 ## 11. Version und Lizenz
 
-Alpha `0.1.0-alpha.5` (Paper-Trading-Stufe: Massive-Datenfeed (früher Polygon.io), Alpaca-Paper-Broker, Kosten-/Margin-Modell, Paper-Dashboard, `doctor`-Preflight). Vorheriger Stand `0.1.0-alpha.4`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.
+Alpha `0.1.0-alpha.6` (Paper-Trading-Stufe: Datenquellen-Rotation `--feed auto` (Massive → Sugra → Yahoo Finance), Massive-Datenfeed (früher Polygon.io), Alpaca-Paper-Broker, Kosten-/Margin-Modell, Paper-Dashboard, `doctor`-Preflight je Quelle). Vorheriger Stand `0.1.0-alpha.5`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.

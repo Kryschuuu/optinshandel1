@@ -57,6 +57,9 @@ ResearchAgent kann Regime klasifizieren, ResearchTools/MCP-Clients aufrufen und 
 
 ### data_layer (Marktdaten)
 
+Quellen: `massive` (Primär), `sugra` (Fallback), `yahoo` (letzte Stufe, optional). `FailoverMarketDataAdapter` (`failover.py`) rotiert pro Anfrage in konfigurierter Reihenfolge, mit Cooldown, und liefert jeden Snapshot aus genau einer Quelle. Gemeinsamer Snapshot-Aufbau für Sugra und Yahoo: `snapshot_builder.py`.
+
+
 - `MockMarketDataAdapter` (Default) und `MassiveMarketDataAdapter` (`massive.py`, früher Polygon.io; `polygon.py` ist nur noch ein Alias-Modul): Vendor-Mapping gegen dokumentierte Antwortformate (`tests/fixtures/massive_*.json`), Point-in-time-Filter, Decimal aus Strings, Pagination nur auf dem konfigurierten Host.
 - `vendor_transport.py`: injizierbarer HTTP-Transport (Stdlib), Timeouts, Retries mit Backoff, Cross-Host-Redirect-Schutz. Alle Vendor-Zugriffe laufen hier durch; Tests verwenden Fakes.
 - `factory.py`: `create_market_data_adapter(name)` (`massive`, Legacy-Name `polygon`); reservierte Namen werfen `AdapterNotConfigured`/`UnconfiguredMarketDataAdapter` mit actionable Hinweis.

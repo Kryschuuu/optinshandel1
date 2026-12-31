@@ -29,7 +29,7 @@ make test             # Offline-Tests (kein Netzwerk, keine Keys nötig)
 make demo             # deterministischer Demo-Lauf
 ```
 
-Erwartung: `make test` endet mit `206 passed, 2 skipped` (die zwei übersprungenen Tests sind die Live-Smoke-Tests ohne Keys). Exit-Code 0.
+Erwartung: `make test` endet mit `233 passed, 2 skipped` (die zwei übersprungenen Tests sind die Live-Smoke-Tests ohne Keys). Exit-Code 0.
 
 Falls du `make` in einem Unterordner des Repos aufrufst, findet das Makefile die `.venv` trotzdem (absoluter Pfad). Ohne `.venv` nimmt es die aktive virtuelle Umgebung oder `python3`.
 
@@ -115,6 +115,25 @@ Ziel: Ein Lauf holt echte Optionsdaten von Massive, prüft dein Alpaca-Paper-Kon
 
 - **Massive** (Marktdaten, früher Polygon.io): Du brauchst einen Key mit Zugriff auf **Options**, **Stocks** und, für den VIX, **Indices**. Welche Produkte dein Plan enthält, siehst du im Massive-Dashboard. Je nach Plan sind Daten verzögert (`timeframe: DELAYED`).
 - **Alpaca Paper**: Paper-Konto mit Key (Präfix `PK`). Options-Handel muss im Paper-Konto aktiviert sein (Alpaca: Account → Configure). Live-Keys und Live-Endpunkte werden vom Adapter abgelehnt.
+
+### 3.1a Datenquellen und Rotation (`--feed auto`)
+
+Massive gibt Rechte **pro Produkt** frei. Ein Key mit kostenlosem Tarif hat oft nur Crypto, Currencies und Futures. Dann scheitert der Stocks- und Options-Teil mit `403 NOT_AUTHORIZED`, obwohl der Key gültig ist.
+
+Die Massive-Statusseite zeigt pro Markt `open` oder `closed`. Das ist **kein eindeutiger Beweis** für fehlende Rechte: Mittwoch 06:00 ET liegt im Pre-Market, dort kann Stocks auch `closed` anzeigen. Der eindeutige Beweis sind die 403-Antworten, die `make doctor` für Stocks und Options liefert.
+
+Mit `--feed auto` rotiert die Anwendung automatisch: Massive, dann Sugra, dann Yahoo Finance. Die Reihenfolge steuert `OPTINSHANDEL_DATA_PROVIDER_ORDER`. Details und Regeln stehen in [ADAPTERS.md](ADAPTERS.md#rotation-auto-massive--sugra--yahoo).
+
+```bash
+make doctor                           # zeigt jede Quelle einzeln und die Rotation
+.venv/bin/python -m app paper --feed auto --symbol SPY --fresh
+# stderr zeigt, welche Quelle geliefert hat, z. B.:
+# data source: sugra [massive failed (MASSIVE_HTTP_403_NOT_AUTHORIZED)]
+```
+
+Sugra-Schlüssel setzen (`SUGRA_API_KEY=` in `.env`). Yahoo braucht keinen Schlüssel, aber das Paket: `pip install -e .[yahoo]`.
+
+**Ehrliche Grenze:** Sugra-Endpunkte und -Felder sind noch nicht gegen eine echte Antwort geprüft. Wenn `make doctor` für Sugra Schemafehler (`sugra_schema_*`) zeigt, rotiert die Anwendung weiter zu Yahoo, schätzt aber keine Werte.
 
 ### 3.2 Preflight: `make doctor`
 
@@ -287,7 +306,7 @@ Die Meldungen unten stammen aus dem Code. `error:` ist eine einzeilige Meldung m
 |---|---|---|
 | `Massive needs an API key: set MASSIVE_API_KEY in .env` | Kein Key gefunden | `.env` im Repo-Root prüfen, Name exakt `MASSIVE_API_KEY=` (oder alt `POLYGON_API_KEY=`), keine Leerzeichen um `=` |
 | `Massive /v2/snapshot/... rejected the request: HTTP 401` | Key abgelehnt | Key neu kopieren, auf Tippfehler und überschüssige Zeichen prüfen |
-| `... rejected the request: HTTP 403 NOT_AUTHORIZED` mit `Plan für Produkt <X> fehlt` | Der Key ist gültig (403, nicht 401), hat das Produkt X aber nicht oder zu niedrig. Massive vergibt Rechte **pro Produkt**, nicht pro Konto. | Tabelle unten; beim Produkt den genannten Tarif buchen (massive.com/pricing), danach `make doctor` |
+| `... rejected the request: HTTP 403 NOT_AUTHORIZED` mit `Plan für Produkt <X> fehlt` (oder `auto`: Zeile `data source: ... [massive failed (...)]`) | Der Key ist gültig (403, nicht 401), hat das Produkt X aber nicht oder zu niedrig. Massive vergibt Rechte **pro Produkt**, nicht pro Konto. | Tabelle unten; beim Produkt den genannten Tarif buchen (massive.com/pricing), danach `make doctor` |
 | `... HTTP 429` | Rate-Limit | Warten, Lauf wiederholen. Die Retries laufen bereits |
 | `Massive has no last trade for SPY (snapshot empty, ...)` | Snapshot leer, typisch nachts oder am Wochenende | Während der Handelszeiten erneut versuchen. Der Adapter rät keinen Kurs |
 | `Massive returned no usable option quotes ... (skipped reasons: ...)` | Chain ohne gültige Quotes | Die Klammer nennt die Gründe, z. B. `last_quote` fehlt (Plan) oder Quotes veraltet |

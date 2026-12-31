@@ -1,4 +1,5 @@
 """Environment configuration with a deliberately conservative default."""
+
 from __future__ import annotations
 
 from decimal import Decimal
@@ -60,6 +61,27 @@ class Settings(BaseSettings):
             "OPTINSHANDEL_MASSIVE_BASE_URL", "OPTINSHANDEL_POLYGON_BASE_URL"
         ),
     )
+    # Sugra API (https://sugra.systems): x-api-key header. Fallback source for `--feed auto`.
+    sugra_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OPTINSHANDEL_SUGRA_API_KEY", "SUGRA_API_KEY"),
+    )
+    sugra_base_url: str = Field(
+        default="https://sugra.ai",
+        validation_alias=AliasChoices("OPTINSHANDEL_SUGRA_BASE_URL"),
+    )
+    # Rotation order for `--feed auto`. Yahoo needs no key but the optional `yfinance` package.
+    data_provider_order: str = Field(
+        default="massive,sugra,yahoo",
+        validation_alias=AliasChoices("OPTINSHANDEL_DATA_PROVIDER_ORDER"),
+    )
+    # A source that failed is skipped this long, protecting quotas (Sugra free: 50 requests/day).
+    provider_cooldown_seconds: float = Field(
+        default=300.0,
+        ge=0,
+        le=86400,
+        validation_alias=AliasChoices("OPTINSHANDEL_PROVIDER_COOLDOWN_SECONDS"),
+    )
     alpaca_paper_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices("OPTINSHANDEL_ALPACA_PAPER_API_KEY", "ALPACA_PAPER_API_KEY"),
@@ -88,9 +110,7 @@ class Settings(BaseSettings):
 
     risk_max_risk_per_trade_pct: Decimal = Field(default=Decimal("0.05"), gt=0, le=Decimal("0.10"))
     risk_max_trade_risk_amount: Decimal | None = Field(default=None, gt=0)
-    risk_max_working_capital_pct: Decimal = Field(
-        default=Decimal("0.50"), gt=0, le=Decimal("1")
-    )
+    risk_max_working_capital_pct: Decimal = Field(default=Decimal("0.50"), gt=0, le=Decimal("1"))
     risk_min_cash_buffer_pct: Decimal = Field(default=Decimal("0.10"), ge=0, le=Decimal("1"))
     risk_max_daily_loss_pct: Decimal = Field(default=Decimal("0.03"), gt=0, le=Decimal("1"))
     risk_max_drawdown_pct: Decimal = Field(default=Decimal("0.10"), gt=0, le=Decimal("1"))
@@ -105,6 +125,9 @@ class Settings(BaseSettings):
 
     def massive_api_key_value(self) -> str | None:
         return self.massive_api_key.get_secret_value() if self.massive_api_key else None
+
+    def sugra_api_key_value(self) -> str | None:
+        return self.sugra_api_key.get_secret_value() if self.sugra_api_key else None
 
     def alpaca_paper_api_key_value(self) -> str | None:
         return self.alpaca_paper_api_key.get_secret_value() if self.alpaca_paper_api_key else None

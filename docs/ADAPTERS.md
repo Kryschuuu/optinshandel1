@@ -65,6 +65,39 @@ Alle Requests tragen den Key als Query-Parameter `apiKey` (nie in Logs, Fehlerme
 
 **Fixtures und Tests.** `tests/fixtures/massive_*.json` bilden die oben genannten Antwortformate ab (aus der Massive-Dokumentation, keine Live-Aufnahmen; keine echten Daten). Tests laufen ohne Netzwerk. Live-Smoke: `make smoke-massive` (read-only, opt-in, ohne Key übersprungen).
 
+### Rotation: `auto` (massive → sugra → yahoo)
+
+`--feed auto` (oder `OPTINSHANDEL_DATA_ADAPTER=auto`) probiert die Quellen in der Reihenfolge
+`OPTINSHANDEL_DATA_PROVIDER_ORDER` (Standard `massive,sugra,yahoo`). Die erste Quelle, die einen
+Snapshot liefert, gewinnt.
+
+| Regel | Verhalten |
+|---|---|
+| Eine Quelle pro Snapshot | Underlying, Optionen und VIX stammen immer aus **einer** Quelle; es wird nie gemischt. |
+| Rotation bei Quellproblemen | 401/403/429, 5xx, Transportfehler, Schemaabweichung, leere Kette, alle anderen Ausnahmen außer `ValueError`. |
+| Keine Rotation bei `None` | Eine Quelle ohne Daten beendet die Anfrage. Sonst könnte eine neuere Quelle eine Point-in-time-Reihenfolge brechen. |
+| Keine Rotation bei `ValueError` | Eingabefehler (ungültiges Symbol, naives `as_of`) wären überall gleich falsch. |
+| Cooldown | Eine gescheiterte Quelle wird `OPTINSHANDEL_PROVIDER_COOLDOWN_SECONDS` (Standard 300) übersprungen. |
+| Ohne Key übersprungen | Quelle ohne Key wird nie mit einem geratenen Credential aufgerufen. |
+| Sichtbar | `paper` schreibt `data source: <quelle> [...]` auf stderr; der Grund jeder übersprungenen Quelle steht darin. |
+
+Wenn keine Quelle liefert, endet der Lauf mit einer Zeile (`Keine Datenquelle konnte SYMBOL liefern (massive=...; sugra=...)`).
+
+### Sugra (`sugra`, Fallback)
+
+- Basis `https://sugra.ai`, Header `x-api-key`, Antwort `{"data": ..., "meta": ...}`.
+- Schlüssel: `SUGRA_API_KEY`. Kostenloser Key mit 50 Anfragen pro Tag unter app.sugra.ai.
+- **Belegt in der Dokumentation:** Umschlag, `meta.data_time` als Quellzeit, `/api/v1/cboe/volatility` (VIX), Parameter `expiry` der Cboe-Kette.
+- **Nicht gegen eine Live-Antwort verifiziert:** Pfade für Kurs (`PATH_QUOTE`), Verfallstage (`PATH_EXPIRATIONS`) und Optionskette (`PATH_CHAIN`) sowie die Feldnamen. Sie stehen als Konstanten in `src/app/data_layer/sugra.py`. Eine Abweichung endet als `sugra_schema_*` und rotiert weiter.
+- Nachweis vor dem Vertrauen: `python -m app doctor` mit einem Free-Key. Erst wenn die Zeilen `quote`, `options expirations` und `volatility index (VIX)` grün sind, ist der Adapter belegt.
+
+### Yahoo Finance (`yahoo`, letzte Stufe)
+
+- Ohne Key. Benötigt das optionale Paket: `pip install -e .[yahoo]` (`yfinance`).
+- Nur live: historische `as_of`-Anfragen werden mit `yahoo_live_only` abgelehnt, nicht zurückdatiert.
+- Meist 15–20 Minuten verzögert, ohne Greeks (`delta` bleibt leer). Inoffizielle Schnittstelle ohne SLA.
+- Liefert höchstens die `expirations_limit` nächsten Verfallstage (Standard 4), um die Anfragenzahl zu begrenzen.
+
 ## Broker
 
 ```python
