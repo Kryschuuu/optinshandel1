@@ -29,7 +29,7 @@ make test             # Offline-Tests (kein Netzwerk, keine Keys nötig)
 make demo             # deterministischer Demo-Lauf
 ```
 
-Erwartung: `make test` endet mit `198 passed, 2 skipped` (die zwei übersprungenen Tests sind die Live-Smoke-Tests ohne Keys). Exit-Code 0.
+Erwartung: `make test` endet mit `206 passed, 2 skipped` (die zwei übersprungenen Tests sind die Live-Smoke-Tests ohne Keys). Exit-Code 0.
 
 Falls du `make` in einem Unterordner des Repos aufrufst, findet das Makefile die `.venv` trotzdem (absoluter Pfad). Ohne `.venv` nimmt es die aktive virtuelle Umgebung oder `python3`.
 
@@ -117,6 +117,17 @@ Ziel: Ein Lauf holt echte Optionsdaten von Massive, prüft dein Alpaca-Paper-Kon
 - **Alpaca Paper**: Paper-Konto mit Key (Präfix `PK`). Options-Handel muss im Paper-Konto aktiviert sein (Alpaca: Account → Configure). Live-Keys und Live-Endpunkte werden vom Adapter abgelehnt.
 
 ### 3.2 Preflight: `make doctor`
+
+**Was dein Key freischalten muss.** Jeder Endpunkt gehört zu genau einem Produkt. Ein Key mit nur kostenlosem Basic-Tarif bekommt bei den Snapshots und beim VIX `403 NOT_AUTHORIZED`. Das ist eine Berechtigungsfrage, kein Codefehler:
+
+| Endpunkt | Produkt | Mindest-Tarif für die Felder, die der Paper-Lauf braucht |
+|---|---|---|
+| `/v2/snapshot/.../stocks/tickers/{SYMBOL}` (Underlying-Preis, `lastTrade`) | Stocks | Starter für den Snapshot; **Developer** für `lastTrade` (Trades) |
+| `/v3/snapshot/options/{SYMBOL}` (Chain, Greeks, IV) | Options | Starter (15 Min. verzögert); **Advanced** für `last_quote` (bid/ask, Echtzeit) |
+| `/v3/snapshot/indices?ticker=I:VIX` (VIX, nur best-effort) | Indices | Starter |
+
+Ohne Options-Quotes (`last_quote`) gibt es keine Paper-Preise, also keine Orders. Die Stufe „Advanced“ ist daher der Mindestwert für einen Paper-Lauf mit echten Optionspreisen. Die Tarife und Freigaben gelten laut Massive-Dokumentation (Stand der Recherche); prüfe sie vor dem Kauf im Massive-Dashboard.
+
 
 Bevor du einen Paper-Lauf startest, prüfe den Zugriff. Der Befehl macht nur lesende GET-Aufrufe und sendet keine Order:
 
@@ -276,7 +287,7 @@ Die Meldungen unten stammen aus dem Code. `error:` ist eine einzeilige Meldung m
 |---|---|---|
 | `Massive needs an API key: set MASSIVE_API_KEY in .env` | Kein Key gefunden | `.env` im Repo-Root prüfen, Name exakt `MASSIVE_API_KEY=` (oder alt `POLYGON_API_KEY=`), keine Leerzeichen um `=` |
 | `Massive /v2/snapshot/... rejected the request: HTTP 401` | Key abgelehnt | Key neu kopieren, auf Tippfehler und überschüssige Zeichen prüfen |
-| `... HTTP 403 NOT_AUTHORIZED` | Plan enthält den Endpunkt nicht | Im Massive-Dashboard den Plan prüfen: Stocks (Underlying), Indices (VIX), Options (Chain). `make doctor` zeigt, welcher Teil fehlt |
+| `... rejected the request: HTTP 403 NOT_AUTHORIZED` mit `Plan für Produkt <X> fehlt` | Der Key ist gültig (403, nicht 401), hat das Produkt X aber nicht oder zu niedrig. Massive vergibt Rechte **pro Produkt**, nicht pro Konto. | Tabelle unten; beim Produkt den genannten Tarif buchen (massive.com/pricing), danach `make doctor` |
 | `... HTTP 429` | Rate-Limit | Warten, Lauf wiederholen. Die Retries laufen bereits |
 | `Massive has no last trade for SPY (snapshot empty, ...)` | Snapshot leer, typisch nachts oder am Wochenende | Während der Handelszeiten erneut versuchen. Der Adapter rät keinen Kurs |
 | `Massive returned no usable option quotes ... (skipped reasons: ...)` | Chain ohne gültige Quotes | Die Klammer nennt die Gründe, z. B. `last_quote` fehlt (Plan) oder Quotes veraltet |

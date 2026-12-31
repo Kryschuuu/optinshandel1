@@ -19,6 +19,7 @@ Honest data boundaries:
 * All money values are parsed as ``Decimal`` from strings/numbers without float
   arithmetic in the mapping step.
 """
+
 from __future__ import annotations
 
 import re
@@ -174,16 +175,55 @@ def _endpoint_label(path: str) -> str:
     return path.split("?", 1)[0]
 
 
+# Massive grants entitlements per product (Stocks, Options, Indices), not per account.
+# Each endpoint belongs to exactly one product; the tiers below are the minimum that
+# returns the fields this adapter needs (see docs/ANLEITUNG.md, Abschnitt 3.2).
+_PRODUCT_BY_PATH = (
+    (
+        "/v2/snapshot/locale/us/markets/stocks",
+        "Stocks",
+        "Snapshot ab Stocks Starter; das Feld lastTrade (Underlying-Preis) ab Stocks Developer",
+    ),
+    (
+        "/v3/snapshot/options",
+        "Options",
+        "Chain-Snapshot ab Options Starter (15 Min. verzögert); bid/ask (last_quote) erst ab Options Advanced (Echtzeit)",
+    ),
+    (
+        "/v3/snapshot/indices",
+        "Indices",
+        "Index-Snapshot inkl. VIX ab Indices Starter",
+    ),
+)
+
+
+def _entitlement_hint(path: str) -> str:
+    for prefix, product, tiers in _PRODUCT_BY_PATH:
+        if path.startswith(prefix):
+            return (
+                f" Plan für Produkt {product} fehlt oder ist zu niedrig: {tiers}. "
+                "Massive vergibt Rechte pro Produkt (nicht pro Konto); `python -m app doctor` zeigt je Endpunkt, was fehlt."
+            )
+    return _HTTP_HINTS[403]
+
+
 def _vendor_failure(exc: HttpError, path: str) -> MassiveDataError:
     """Turn a vendor HTTP error into an actionable, secret-free message.
 
     Only the HTTP status and the vendor's machine ``status`` token (e.g.
     ``NOT_AUTHORIZED``) are surfaced; free-text vendor messages are never copied.
     """
-    status = exc.vendor_status if exc.vendor_status and _SAFE_STATUS.match(exc.vendor_status) else None
+    status = (
+        exc.vendor_status if exc.vendor_status and _SAFE_STATUS.match(exc.vendor_status) else None
+    )
     reason = f"MASSIVE_HTTP_{exc.status_code}" + (f"_{status}" if status else "")
     detail = f" {status}" if status else ""
-    hint = _HTTP_HINTS.get(exc.status_code, "Details in der Massive-Dokumentation nachschlagen.")
+    if exc.status_code == 403:
+        hint = _entitlement_hint(_endpoint_label(path))
+    else:
+        hint = _HTTP_HINTS.get(
+            exc.status_code, "Details in der Massive-Dokumentation nachschlagen."
+        )
     return MassiveDataError(
         f"Massive {_endpoint_label(path)} rejected the request: HTTP {exc.status_code}{detail}. {hint}",
         reason=reason,
@@ -310,7 +350,8 @@ class MassiveMarketDataAdapter:
         last_trade = ticker.get("lastTrade")
         if not isinstance(last_trade, Mapping):
             raise MassiveDataError(
-                f"Massive has no last trade for {symbol} (snapshot empty, e.g. overnight or weekend)",
+                f"Massive snapshot for {symbol} has no lastTrade: entweder der Plan enthält keine Stocks-Trades "
+                "(Stocks Developer oder höher) oder der Markt hat keinen Last Trade (Overnight/Wochenende).",
                 reason="underlying_no_last_trade",
             )
         price = _optional_decimal(last_trade.get("p"), "ticker.lastTrade.p", minimum=Decimal("0"))
@@ -341,6 +382,12 @@ class MassiveMarketDataAdapter:
             payload = self._get_json("/v3/snapshot/indices", {"ticker": "I:VIX", "limit": "1"})
         except MassiveDataError as exc:
             return None, None, exc.reason or "vix_request_failed"
+        except HttpError as exc:
+            # 404 from the indices endpoint means "no such index", not "no such underlying".
+            # get_snapshot() treats a 404 as ticker-not-found, so it must not leak from here.
+            if exc.status_code == 404:
+                return None, None, "vix_not_found"
+            raise
         if payload.get("status") not in {None, "OK"}:
             return None, None, "vix_status"
         results = payload.get("results")
@@ -412,7 +459,9 @@ class MassiveMarketDataAdapter:
         if details.get("contract_type") is not None:
             contract_type = str(details["contract_type"]).lower()
             if contract_type not in {"call", "put"} or OptionRight(contract_type.upper()) != right:
-                raise MassiveDataError(f"Option contract_type conflicts with OCC symbol {raw_symbol}")
+                raise MassiveDataError(
+                    f"Option contract_type conflicts with OCC symbol {raw_symbol}"
+                )
         if details.get("strike_price") is not None:
             detail_strike = _decimal(
                 details["strike_price"], "details.strike_price", minimum=Decimal("0.0001")
@@ -446,7 +495,9 @@ class MassiveMarketDataAdapter:
         delta = _optional_decimal(greeks.get("delta"), "greeks.delta")
         if delta is not None and not (Decimal("-1") <= delta <= Decimal("1")):
             raise MassiveDataError(f"Delta out of bounds for {raw_symbol}")
-        iv = _optional_decimal(item.get("implied_volatility"), "implied_volatility", minimum=Decimal("0"))
+        iv = _optional_decimal(
+            item.get("implied_volatility"), "implied_volatility", minimum=Decimal("0")
+        )
         day = item.get("day") or {}
         if not isinstance(day, Mapping):
             raise MassiveDataError(f"Invalid day object for {raw_symbol}")
@@ -511,7 +562,7 @@ class MassiveMarketDataAdapter:
             last_trade = ticker.get("lastTrade")
             if not isinstance(last_trade, Mapping) or last_trade.get("p") is None:
                 raise MassiveDataError(
-                    f"no last trade for {normalized} (snapshot empty: overnight/weekend?)",
+                    f"no lastTrade for {normalized}: Plan ohne Stocks-Trades (Developer+) oder Markt ohne Last Trade",
                     reason="underlying_no_last_trade",
                 )
             return f"{normalized} last trade {last_trade['p']}"
@@ -530,7 +581,18 @@ class MassiveMarketDataAdapter:
             results = payload.get("results")
             count = len(results) if isinstance(results, list) else 0
             if count == 0:
-                raise MassiveDataError(f"no option contracts for {normalized}", reason="no_contracts")
+                raise MassiveDataError(
+                    f"no option contracts for {normalized}", reason="no_contracts"
+                )
+            if all(
+                not isinstance(item, Mapping) or not isinstance(item.get("last_quote"), Mapping)
+                for item in results
+            ):
+                raise MassiveDataError(
+                    "Plan liefert keine Quotes (last_quote fehlt bei allen Kontrakten): bid/ask für Paper-Preise "
+                    "brauchen Options Advanced (Echtzeit)",
+                    reason="options_no_last_quote",
+                )
             return f"{count} contract(s) on first page for {normalized}"
 
         run("stocks snapshot", stocks)
@@ -572,13 +634,20 @@ class MassiveMarketDataAdapter:
                 issues[key] += 1
         if not quotes:
             top = ", ".join(f"{key}={count}" for key, count in issues.most_common(3)) or "none"
+            plan_hint = (
+                " Ursache laut Antwort: last_quote fehlt – der Plan enthält keine Options-Quotes (Options Advanced)."
+                if issues.get("last_quote")
+                else ""
+            )
             raise MassiveDataError(
                 f"Massive returned no usable option quotes for {normalized} at {as_of.isoformat()} "
-                f"(skipped reasons: {top})",
+                f"(skipped reasons: {top}).{plan_hint}",
                 reason="no_usable_option_quotes",
             )
 
-        bundle_time = max([underlying_ts, *(quote.as_of for quote in quotes)], default=underlying_ts)
+        bundle_time = max(
+            [underlying_ts, *(quote.as_of for quote in quotes)], default=underlying_ts
+        )
         if vix_ts is not None:
             bundle_time = max(bundle_time, vix_ts)
             volatility = _classify_vix(vix_level) if vix_level is not None else RegimeState.UNKNOWN
@@ -599,7 +668,9 @@ class MassiveMarketDataAdapter:
             dex_state="unknown",
             vex_state="unknown",
             metadata={
-                "vix_source": "massive:v3/snapshot/indices?ticker=I:VIX" if vix_level is not None else None,
+                "vix_source": "massive:v3/snapshot/indices?ticker=I:VIX"
+                if vix_level is not None
+                else None,
                 "vix_unavailable_reason": vix_reason if vix_level is None else None,
                 "missing_fields": ["iv_20d_hv_ratio", "tail_risk_score"],
                 "reason": "Massive does not provide IV/HV ratio or tail-risk score",

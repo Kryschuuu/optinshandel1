@@ -141,9 +141,7 @@ def test_massive_returns_none_when_no_data_at_or_before_as_of():
 def test_massive_retries_rate_limits_with_backoff():
     sleeps: list[float] = []
     transport = RecordedMassiveTransport(fail_429_once=True)
-    adapter = MassiveMarketDataAdapter(
-        "test-massive-key", transport=transport, sleep=sleeps.append
-    )
+    adapter = MassiveMarketDataAdapter("test-massive-key", transport=transport, sleep=sleeps.append)
     snapshot = adapter.get_snapshot("ABC", AS_OF)
     assert snapshot is not None
     assert sleeps == [0.25]
@@ -183,7 +181,9 @@ def test_massive_factory_is_explicit_and_missing_key_fails_actionably(monkeypatc
 
     configured = Settings(_env_file=None, massive_api_key="test-massive-key")
     assert "test-massive-key" not in repr(configured)
-    assert isinstance(create_market_data_adapter("massive", settings=configured), MassiveMarketDataAdapter)
+    assert isinstance(
+        create_market_data_adapter("massive", settings=configured), MassiveMarketDataAdapter
+    )
 
     with pytest.raises(AdapterNotConfigured, match="not available"):
         create_market_data_adapter("orats").get_snapshot("ABC", AS_OF)
@@ -245,7 +245,11 @@ class _StatusTransport:
 
 
 FORBIDDEN_BODY = json.dumps(
-    {"status": "NOT_AUTHORIZED", "request_id": "r1", "message": "You are not entitled to this data."}
+    {
+        "status": "NOT_AUTHORIZED",
+        "request_id": "r1",
+        "message": "You are not entitled to this data.",
+    }
 )
 
 
@@ -342,3 +346,78 @@ def test_env_file_is_read_from_explicit_path(tmp_path, monkeypatch):
     env_file = tmp_path / ".env"
     env_file.write_text("POLYGON_API_KEY=from-dotenv-file\n", encoding="utf-8")
     assert Settings(_env_file=str(env_file)).massive_api_key_value() == "from-dotenv-file"
+
+
+# ------------------------------------------------------------ plan / entitlement diagnosis
+
+
+@pytest.mark.parametrize(
+    ("path", "product", "tier"),
+    [
+        ("/v2/snapshot/locale/us/markets/stocks/tickers/ABC", "Stocks", "Stocks Developer"),
+        ("/v3/snapshot/options/ABC", "Options", "Options Advanced"),
+        ("/v3/snapshot/indices", "Indices", "Indices Starter"),
+    ],
+)
+def test_403_hint_names_the_product_and_minimum_tier(path, product, tier):
+    from app.data_layer.massive import _vendor_failure
+    from app.vendor_transport import HttpError
+
+    error = _vendor_failure(HttpError(403, "x", vendor_status="NOT_AUTHORIZED"), path)
+    assert f"Produkt {product}" in str(error)
+    assert tier in str(error)
+    assert error.reason == "MASSIVE_HTTP_403_NOT_AUTHORIZED"
+
+
+def test_403_on_options_chain_surfaces_the_options_product_end_to_end():
+    adapter = _adapter(_StatusTransport({"/v3/snapshot/options": (403, FORBIDDEN_BODY)}))
+    with pytest.raises(MassiveDataError) as info:
+        adapter.get_snapshot("ABC", AS_OF)
+    assert "Produkt Options" in str(info.value)
+
+
+def test_vix_404_is_unavailable_not_a_missing_ticker():
+    # A 404 on the indices endpoint used to escape _vix() and make get_snapshot() return None.
+    adapter = _adapter(_StatusTransport({"/v3/snapshot/indices": (404, "")}))
+    snapshot = adapter.get_snapshot("ABC", AS_OF)
+    assert snapshot is not None
+    assert snapshot.regime.vix_level is None
+    assert snapshot.regime.metadata["vix_unavailable_reason"] == "vix_not_found"
+
+
+def _chain_without_last_quote() -> str:
+    payload = json.loads(_fixture("massive_chain_page1.json"))
+    for item in payload["results"]:
+        item.pop("last_quote", None)
+    payload.pop("next_url", None)
+    return json.dumps(payload)
+
+
+def test_probe_flags_plan_without_option_quotes_as_failure():
+    adapter = _adapter(
+        _StatusTransport({"/v3/snapshot/options/ABC": (200, _chain_without_last_quote())}),
+    )
+    probes = {p.name: p for p in adapter.probe("ABC")}
+    assert probes["options chain snapshot"].ok is False
+    assert "Options Advanced" in probes["options chain snapshot"].detail
+
+
+def test_snapshot_without_option_quotes_names_the_plan_cause():
+    adapter = _adapter(
+        _StatusTransport({"/v3/snapshot/options/ABC": (200, _chain_without_last_quote())}),
+    )
+    with pytest.raises(MassiveDataError) as info:
+        adapter.get_snapshot("ABC", AS_OF)
+    assert info.value.reason == "no_usable_option_quotes"
+    assert "Options Advanced" in str(info.value)
+    assert "last_quote=" in str(info.value)
+
+
+def test_missing_last_trade_message_names_plan_and_closed_market():
+    payload = json.loads(_fixture("massive_stock_snapshot.json"))
+    del payload["ticker"]["lastTrade"]
+    adapter = _adapter(_StatusTransport({"/v2/snapshot": (200, json.dumps(payload))}))
+    with pytest.raises(MassiveDataError) as info:
+        adapter.get_snapshot("ABC", AS_OF)
+    assert "Stocks Developer" in str(info.value)
+    assert "Overnight" in str(info.value)
