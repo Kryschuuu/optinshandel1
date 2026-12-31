@@ -1,12 +1,12 @@
 # Adapter-Verträge
 
-Stand `0.1.0-alpha.4`. Jede Kategorie hat **genau eine** echte Implementierung; alle anderen Namen sind reserviert und werfen einen actionable Fehler. Die Auswahl erfolgt explizit über Konfiguration, nie implizit.
+Stand `0.1.0-alpha.5`. Jede Kategorie hat **genau eine** echte Implementierung; alle anderen Namen sind reserviert und werfen einen actionable Fehler. Die Auswahl erfolgt explizit über Konfiguration, nie implizit.
 
 ## Übersicht
 
 | Kategorie | Schalter | Implementierung | Keys (nur Umgebung) | Netzwerk in Tests |
 |---|---|---|---|---|
-| Marktdaten | `OPTINSHANDEL_DATA_ADAPTER` (`mock` Default) | `mock`, `polygon` | `POLYGON_API_KEY` | nein (Fixtures/Fakes) |
+| Marktdaten | `OPTINSHANDEL_DATA_ADAPTER` (`mock` Default) | `mock`, `massive` (früher Polygon.io; `polygon` als Legacy-Name) | `MASSIVE_API_KEY` (Legacy: `POLYGON_API_KEY`) | nein (Fixtures/Fakes) |
 | Broker | `OPTINSHANDEL_BROKER_ADAPTER` (`sandbox`/`mock` Default) | `sandbox`, `alpaca` (Alpaca Paper) | `ALPACA_PAPER_API_KEY`, `ALPACA_PAPER_API_SECRET` | nein (Fake-Transport) |
 
 Reservierte Namen (nicht implementiert): Marktdaten `flashalpha`, `orats`, `thetadata`, `cboe`; Broker `ibkr` (IBKR Paper DU, Follow-up), `tradier`, `tastytrade`, `tradestation`, `schwab`.
@@ -20,29 +20,50 @@ class MarketDataAdapter(Protocol):
 
 Vertrag: nur Daten mit Zeitstempel `<= as_of`; fehlende Daten als `None`/leer, nie erfunden; Credentials nur aus der Umgebung.
 
-### Polygon (`polygon`)
+### Massive (`massive`, früher Polygon.io)
 
-Ein Aufruf liefert einen Snapshot aus drei REST-Endpunkten (alle über den injizierbaren Transport):
+Massive ist der neue Name von Polygon.io. Der Adapter spricht dieselbe REST-API über den Host `https://api.massive.com` (der alte Host `api.polygon.io` bleibt zulässig). Ein Aufruf liefert einen Snapshot aus drei Endpunkten, alle über den injizierbaren Transport:
 
-| Zweck | Endpunkt |
-|---|---|
-| Options-Chain inkl. Quotes, Greeks, IV, Volume, OI | `GET /v3/snapshot/options/{underlying}` (Pagination über `next_url`, nur auf demselben Host) |
-| Underlying-Kurs | `GET /v2/snapshot/locale/us/markets/stocks/tickers/{symbol}` |
-| VIX-Regime (optional) | `GET /v2/snapshot/locale/us/markets/indices/tickers/VIX` (404 → `UNKNOWN`, kein geratener Wert) |
+| Zweck | Endpunkt (Doku-Stand 2026-12-30) | Plan-Produkt | Fehlt er |
+|---|---|---|---|
+| Options-Chain inkl. Quotes, Greeks, IV, Volume, OI | `GET /v3/snapshot/options/{underlying}` (Pagination über `next_url`, nur auf demselben Host) | Options | Lauf schlägt fehl (fail-closed) |
+| Underlying-Kurs | `GET /v2/snapshot/locale/us/markets/stocks/tickers/{symbol}` | Stocks | Lauf schlägt fehl (fail-closed) |
+| VIX-Regime (optional) | `GET /v3/snapshot/indices?ticker=I:VIX` | Indices | Regime `UNKNOWN`, Grund in `regime.metadata.vix_unavailable_reason` |
 
-Mapping (`OptionQuote`): OCC-Symbol `ROOT YYMMDD C|P STRIKE×1000` wird geparst; Expiration, Strike und Right müssen mit `details` übereinstimmen (sonst Kontrakt verworfen). `bid`/`ask` aus `last_quote` (Strings → `Decimal`, `ask ≥ bid ≥ 0`), `delta` aus `greeks`, `iv` aus `implied_volatility`, `volume` aus `day`, `open_interest`, `underlying_price` aus `underlying_asset` (nur wenn nicht neuer als `as_of`), sonst Underlying-Kurs. Felder, die Polygon nicht liefert, bleiben `None`.
+Alle Requests tragen den Key als Query-Parameter `apiKey` (nie in Logs, Fehlermeldungen oder Audit).
 
-Point-in-time:
-- Quotes, Underlying und VIX mit Zeitstempel nach `as_of` werden nicht ausgeliefert. Quotes werden übersprungen und gezählt (`adapter.last_diagnostics["skipped_quote_reasons"]`), der Snapshot wird `INCOMPLETE`.
-- Ist der Live-Underlying-Kurs neuer als ein historisches `as_of`, liefert der Adapter `None` (Live-REST kann keine Historie; nichts wird zurückdatiert).
+**Mapping.**
+- Underlying: `ticker.lastTrade.p` (Preis) und `ticker.lastTrade.t` (Nanosekunden). Fallback für den Zeitstempel: `ticker.updated`. Fehlt der Last Trade (Snapshot nachts/am Wochenende geleert), bricht der Adapter mit `underlying_no_last_trade` ab; er rät keinen Kurs.
+- VIX: `results[0].value` und `results[0].last_updated` (Nanosekunden). Trägt das Ergebnis ein `error` (z. B. `NOT_ENTITLED`), wird der Grund `vix_<CODE>` gesetzt.
+- Options: OCC-Symbol aus `details.ticker` (ohne `O:`-Präfix) wird geparst; Expiration, Strike und Right müssen mit `details` übereinstimmen (sonst Kontrakt verworfen und gezählt). `bid`/`ask` aus `last_quote` (Strings → `Decimal`, `ask ≥ bid ≥ 0`), `delta` aus `greeks`, `iv` aus `implied_volatility`, `volume` aus `day`, `open_interest` aus der obersten Ebene, `underlying_price` aus `underlying_asset` (nur wenn nicht neuer als `as_of`), sonst Underlying-Kurs. Felder, die Massive nicht liefert, bleiben `None`.
+
+**Fehler (fail-closed, secret-frei).** Jeder HTTP-Fehler wird zu `MassiveDataError` mit Endpunkt, HTTP-Status und, falls vorhanden, dem maschinellen Status-Token der Antwort (z. B. `NOT_AUTHORIZED`). Freitext aus der Vendor-Antwort wird nicht übernommen. Der `reason`-Code hat die Form `MASSIVE_HTTP_<status>[_<TOKEN>]`.
+
+| HTTP | Bedeutung | Abhilfe |
+|---|---|---|
+| 401 | Key abgelehnt | `MASSIVE_API_KEY` in `.env` prüfen (kein Leerzeichen, richtiger Key) |
+| 403 | Plan enthält den Endpunkt nicht | Plan im Massive-Dashboard für Stocks/Indices/Options prüfen; `python -m app doctor` zeigt je Endpunkt |
+| 404 | Ticker unbekannt | `None` (kein Snapshot), kein Fehler |
+| 429 / 5xx | Rate-Limit oder Serverfehler | Retries mit Backoff; danach Fehler |
+
+**Diagnose.** `python -m app doctor --symbol SPY` ruft die drei Endpunkte je einmal (GET, read-only) auf und meldet pro Endpunkt `OK` oder den Fehlergrund. Das ist der schnellste Weg, um zu sehen, welcher Plan-Baustein fehlt.
+
+**Point-in-time.**
+- Quotes, Underlying und VIX mit Zeitstempel nach `as_of` werden nicht ausgeliefert. Quotes werden übersprungen und gezählt (`adapter.last_diagnostics["skipped_quote_reasons"]`); der Snapshot wird `INCOMPLETE`.
+- Die Live-REST-Snapshots zeigen nur den aktuellen Stand. Liegt der Underlying-Zeitstempel nach einem historischen `as_of`, liefert der Adapter `None`; nichts wird zurückdatiert.
 - Jeder Snapshot läuft zusätzlich durch `PointInTimeCache` (zweite Lookahead-Sperre).
-- Keine Chain ohne gültige Quotes → `PolygonDataError` (fail-closed).
+- Keine Chain ohne gültige Quotes → `MassiveDataError` mit den häufigsten Überspring-Gründen.
+- Je nach Massive-Plan können Daten verzögert sein (`timeframe: DELAYED`). Der Adapter wertet dieses Feld noch nicht aus; das Plan-Level gehört daher in den Betriebsprozess.
 
-Regime-Grenzen: Polygon liefert **kein** `iv_20d_hv_ratio`, **keinen** `tail_risk_score` und **keinen** Vorwärts-Earnings-Kalender. Diese Felder bleiben `None`; das Regime ist `DataQuality.INCOMPLETE`, Strategien und Risk-Gate handeln damit fail-closed. `EarningsEvents` nur über den Konstruktor (`earnings_events=`) vom Operator. Optional kann ein deterministischer `regime_provider` die fehlenden Felder aus einer externen Quelle liefern.
+**Regime-Grenzen.** Massive liefert **kein** `iv_20d_hv_ratio`, **keinen** `tail_risk_score` und **keinen** Vorwärts-Earnings-Kalender. Diese Felder bleiben `None`; das Regime ist `DataQuality.INCOMPLETE`. Die eingebauten Strategien (`playbook3535`, `amp122`) und das Risk-Gate handeln damit fail-closed und melden `MISSING_OR_INCOMPLETE_REGIME`. Ein Live-Lauf mit Massive allein erzeugt deshalb **keine Orders**. Ein Betreiber kann die fehlenden Felder über einen deterministischen `regime_provider` oder eine Regime-Datei liefern. Das ist eine offene Produktentscheidung, siehe [docs/ANLEITUNG.md](ANLEITUNG.md#6-offene-entscheidung-regime-eingaben).
 
-Transport: Timeout `OPTINSHANDEL_VENDOR_TIMEOUT_SECONDS` (Default 5), Retries `OPTINSHANDEL_VENDOR_MAX_RETRIES` (Default 3) mit exponentiellem Backoff auf 429/5xx und Transportfehler; 4xx (außer 429) sofort Fehler. Fehlermeldungen enthalten keinen Key und keinen Response-Body. Base-URL muss `https://api.polygon.io` (oder `api.massive.com`) sein.
+**Transport.** Timeout `OPTINSHANDEL_VENDOR_TIMEOUT_SECONDS` (Default 5), Retries `OPTINSHANDEL_VENDOR_MAX_RETRIES` (Default 3) mit exponentiellem Backoff auf 429/5xx und Transportfehler; sonstige 4xx sofort Fehler. Cross-Host-Redirects werden verweigert.
 
-Fixtures: `tests/fixtures/polygon_*.json` (aufgezeichnete Antworten, keine echten Daten). Live-Smoke: `make smoke-polygon` (read-only, opt-in).
+**Konfiguration.** `MASSIVE_API_KEY` (oder `OPTINSHANDEL_MASSIVE_API_KEY`), Basis-URL `OPTINSHANDEL_MASSIVE_BASE_URL` (Default `https://api.massive.com`). Der Key wird aus `.env` im Repo-Root oder aus der Umgebung gelesen, auch wenn der Befehl aus einem Unterordner läuft.
+
+**Legacy-Namen (Polygon.io).** Diese Namen funktionieren weiter: `POLYGON_API_KEY`, `OPTINSHANDEL_POLYGON_API_KEY`, `OPTINSHANDEL_POLYGON_BASE_URL`, `--feed polygon`, `OPTINSHANDEL_DATA_ADAPTER=polygon`, sowie der Import `app.data_layer.polygon` (Alias-Modul). Neuer Code nutzt `massive`.
+
+**Fixtures und Tests.** `tests/fixtures/massive_*.json` bilden die oben genannten Antwortformate ab (aus der Massive-Dokumentation, keine Live-Aufnahmen; keine echten Daten). Tests laufen ohne Netzwerk. Live-Smoke: `make smoke-massive` (read-only, opt-in, ohne Key übersprungen).
 
 ## Broker
 
@@ -86,7 +107,7 @@ Live-Smoke: `make smoke-alpaca-paper` ist read-only (Lookup einer nie eingereich
 
 - `python -m app paper --broker sandbox|alpaca` (Default `sandbox`).
 - `create_app` verwendet `OPTINSHANDEL_BROKER_ADAPTER`; `alpaca` ohne Keys lässt den App-Start scheitern (fail-closed, `BrokerNotConfigured`).
-- `create_market_data_adapter(name)` für Marktdaten; ohne Key liefert `polygon` einen `UnconfiguredMarketDataAdapter`, der bei Nutzung mit Hinweis auf `POLYGON_API_KEY` scheitert.
+- `create_market_data_adapter(name)` für Marktdaten; ohne Key liefert `massive` einen `UnconfiguredMarketDataAdapter`, der bei Nutzung mit Hinweis auf `MASSIVE_API_KEY` scheitert.
 
 ## Execution-Sicherheit
 
@@ -117,7 +138,7 @@ Ein Agent oder ein Mode-Override kann diese Gates nicht ersetzen. Tiny-Live und 
 
 Ablauf eines Laufs mit `--broker alpaca --data <echte Snapshots>`:
 
-1. **Argument-Prüfung (lokal, kein Netzwerk):** Demo-Daten und fehlendes `--data`/`--feed polygon` werden mit Exit 1 abgelehnt.
+1. **Argument-Prüfung (lokal, kein Netzwerk):** Demo-Daten und fehlendes `--data`/`--feed massive` werden mit Exit 1 abgelehnt.
 2. **Preflight:** `GET /v2/account`. Gesperrtes Konto (`ALPACA_ACCOUNT_BLOCKED`) oder `options_trading_level == 0` (`ALPACA_OPTIONS_DISABLED`) → Abbruch vor der Session.
 3. **Symbolprüfung vor jedem Order-Call:** OCC-Format, ganzzahlige Kontrakte. Verstoß → `INVALID_OPTION_SYMBOL` (lokal, kein HTTP).
 4. **Order:** Ablehnung → `AlpacaOrderError(error_code, status_code, vendor_code)`; Event-Detail endet mit `Reason: <code>`.

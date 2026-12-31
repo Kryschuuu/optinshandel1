@@ -1,0 +1,16 @@
+{
+  "request_id": "fixture-indices-vix",
+  "status": "OK",
+  "results": [
+    {
+      "ticker": "I:VIX",
+      "name": "CBOE Volatility Index",
+      "type": "indices",
+      "value": 18.5,
+      "last_updated": 1768478390000000000,
+      "market_status": "regular_trading",
+      "timeframe": "REAL-TIME",
+      "session": {"previous_close": 18.0, "open": 18.2, "high": 18.9, "low": 18.1, "close": 18.5}
+    }
+  ]
+}

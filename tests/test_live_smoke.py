@@ -4,7 +4,8 @@ These tests never run in CI or in the default `pytest` invocation.  They run onl
 when BOTH are set in the local environment:
 
 * ``OPTINSHANDEL_LIVE_SMOKE=1`` (explicit opt-in), and
-* the vendor key (``POLYGON_API_KEY`` / ``ALPACA_PAPER_API_KEY`` + ``ALPACA_PAPER_API_SECRET``).
+* the vendor key (``MASSIVE_API_KEY``, or legacy ``POLYGON_API_KEY``; and
+  ``ALPACA_PAPER_API_KEY`` + ``ALPACA_PAPER_API_SECRET`` for the broker test).
 
 They perform only GET-style reads (market data, an order lookup for a
 non-existent client id).  No order is ever submitted, replaced or cancelled.
@@ -24,17 +25,17 @@ LIVE = os.environ.get("OPTINSHANDEL_LIVE_SMOKE") == "1"
 
 
 @pytest.mark.skipif(
-    not (LIVE and os.environ.get("POLYGON_API_KEY")),
-    reason="live smoke disabled: set OPTINSHANDEL_LIVE_SMOKE=1 and POLYGON_API_KEY",
+    not (LIVE and (os.environ.get("MASSIVE_API_KEY") or os.environ.get("POLYGON_API_KEY"))),
+    reason="live smoke disabled: set OPTINSHANDEL_LIVE_SMOKE=1 and MASSIVE_API_KEY",
 )
-def test_live_smoke_polygon_read_only_snapshot():
-    from app.data_layer import PolygonMarketDataAdapter, create_market_data_adapter
+def test_live_smoke_massive_read_only_snapshot():
+    from app.data_layer import MassiveMarketDataAdapter, create_market_data_adapter
 
-    adapter = create_market_data_adapter("polygon", settings=Settings())
-    assert isinstance(adapter, PolygonMarketDataAdapter)
+    adapter = create_market_data_adapter("massive", settings=Settings())
+    assert isinstance(adapter, MassiveMarketDataAdapter)
     as_of = datetime.now(UTC)
     snapshot = adapter.get_snapshot("SPY", as_of)
-    # Outside market hours Polygon may return no quote at/before as_of; that is
+    # Outside market hours Massive may return no quote at/before as_of; that is
     # a correct fail-closed outcome, not an error.  If data is returned it must
     # respect point-in-time rules.
     if snapshot is not None:

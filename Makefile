@@ -1,7 +1,16 @@
-.PHONY: install test lint demo backtest shadow serve paper paper-costs tui \
-	smoke-live smoke-polygon smoke-alpaca-paper
+.PHONY: install test lint demo backtest shadow serve paper paper-costs tui doctor \
+	smoke-live smoke-massive smoke-polygon smoke-alpaca-paper
 
-PY := .venv/bin/python
+# Interpreter resolution: repo-local .venv first (absolute path, so `make` works from any
+# sub-directory of the checkout), then the active virtualenv, then python3.
+ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+ifneq ($(wildcard $(ROOT).venv/bin/python),)
+PY := $(ROOT).venv/bin/python
+else ifdef VIRTUAL_ENV
+PY := $(VIRTUAL_ENV)/bin/python
+else
+PY := python3
+endif
 
 install:
 	python3 -m venv .venv
@@ -12,7 +21,7 @@ test:
 	$(PY) -m pytest
 
 lint:
-	.venv/bin/ruff check src tests
+	$(PY) -m ruff check src tests
 
 # ---- Offline quick start (no keys) -----------------------------------------
 demo:
@@ -46,8 +55,15 @@ tui:
 smoke-live:
 	OPTINSHANDEL_LIVE_SMOKE=$${OPTINSHANDEL_LIVE_SMOKE:-0} $(PY) -m pytest tests/test_live_smoke.py -rs
 
-smoke-polygon:
-	OPTINSHANDEL_LIVE_SMOKE=1 $(PY) -m pytest tests/test_live_smoke.py -k polygon -rs
+smoke-massive:
+	OPTINSHANDEL_LIVE_SMOKE=1 $(PY) -m pytest tests/test_live_smoke.py -k massive -rs
+
+# Legacy name (Polygon.io was renamed to Massive); same read-only check.
+smoke-polygon: smoke-massive
+
+# Read-only preflight: which Massive endpoints the key may use, and the Alpaca paper account.
+doctor:
+	$(PY) -m app doctor --symbol $${SYMBOL:-SPY}
 
 smoke-alpaca-paper:
 	OPTINSHANDEL_LIVE_SMOKE=1 $(PY) -m pytest tests/test_live_smoke.py -k alpaca -rs

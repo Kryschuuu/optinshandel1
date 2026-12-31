@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -17,7 +18,7 @@ from app.backtest.suite import BacktestSuite
 from app.config import get_settings
 from app.data_layer import (
     AdapterNotConfigured,
-    PolygonDataError,
+    MassiveDataError,
     create_market_data_adapter,
 )
 from app.execution_engine import (
@@ -130,20 +131,22 @@ def _run_args(args) -> dict:
 
 def _paper(args) -> None:
     settings = get_settings().model_copy(update={"broker_adapter": args.broker})
+    if args.feed == "polygon":  # legacy name of the Massive feed (Polygon.io was renamed)
+        args.feed = "massive"
     if args.broker != "sandbox" and args.feed == "mock" and not args.data:
         # Refuse before any broker contact: the built-in demo has synthetic symbols.
         raise ValueError(
             "--broker alpaca needs real OCC option symbols: pass --data <snapshot file> "
-            "or --feed polygon. The built-in demo uses synthetic symbols that the broker "
+            "or --feed massive. The built-in demo uses synthetic symbols that the broker "
             "would reject."
         )
-    if args.feed == "polygon":
+    if args.feed == "massive":
         as_of = _parse_iso(args.as_of) if args.as_of else datetime.now(UTC)
-        adapter = create_market_data_adapter("polygon", settings=settings)
+        adapter = create_market_data_adapter("massive", settings=settings)
         snapshot = adapter.get_snapshot(args.symbol.strip().upper(), as_of)
         if snapshot is None:
             raise ValueError(
-                f"Polygon returned no point-in-time snapshot for {args.symbol.upper()} "
+                f"Massive returned no point-in-time snapshot for {args.symbol.upper()} "
                 f"at {as_of.isoformat()}"
             )
         snapshots = [snapshot]
@@ -178,7 +181,74 @@ def _paper(args) -> None:
             session.save_state(args.state)
     finally:
         audit.close()
+    _print_decision_summary(report)
     _write_result(report, args.output)
+
+
+REGIME_GAP_REASON = "MISSING_OR_INCOMPLETE_REGIME"
+
+
+def _print_decision_summary(report) -> None:
+    """One stderr line per action/reason so a run without orders explains itself."""
+    counts = Counter(
+        f"{getattr(event, 'action', '?')}/{getattr(event, 'strategy_reason', None) or '-'}"
+        for event in getattr(report, "events", []) or []
+    )
+    if not counts:
+        return
+    summary = ", ".join(f"{key}={count}" for key, count in sorted(counts.items()))
+    print(f"paper decisions: {summary}", file=sys.stderr)
+    if any(key.endswith(f"/{REGIME_GAP_REASON}") for key in counts):
+        print(
+            "note: the strategy placed no orders because the regime is incomplete "
+            "(iv_20d_hv_ratio and tail_risk_score are not supplied by the market-data "
+            "feed). This is the fail-closed design, not an error. See docs/ANLEITUNG.md.",
+            file=sys.stderr,
+        )
+
+
+def _doctor(args) -> None:
+    """Explain, per endpoint, why a live paper run would or would not get data.
+
+    Read-only: GET requests only, no orders. Keys are never printed.
+    """
+    settings = get_settings()
+    symbol = args.symbol.strip().upper()
+    failures = 0
+    print("Massive (Marktdaten, früher Polygon.io):")
+    if not settings.massive_api_key_value():
+        print("  [FEHLER] kein Key: MASSIVE_API_KEY in .env setzen (POLYGON_API_KEY wird auch gelesen).")
+        failures += 1
+    else:
+        print(f"  Key gesetzt, Host {settings.massive_base_url}")
+        adapter = create_market_data_adapter("massive", settings=settings)
+        for probe in adapter.probe(symbol):  # type: ignore[attr-defined]
+            print(f"  [{'OK' if probe.ok else 'FEHLER'}] {probe.name}: {probe.detail}")
+            failures += 0 if probe.ok else 1
+    print("Alpaca Paper (Broker):")
+    if not (settings.alpaca_paper_api_key_value() and settings.alpaca_paper_api_secret_value()):
+        print("  [übersprungen] keine Alpaca-Paper-Keys gesetzt (ALPACA_PAPER_API_KEY/_SECRET)")
+    else:
+        try:
+            broker = create_broker_adapter("alpaca", settings)
+            summary = broker.check_account()  # type: ignore[attr-defined]
+            print(
+                "  [OK] Konto akzeptiert Paper-Orders, options_trading_level="
+                f"{summary['options_trading_level']}"
+            )
+        except (
+            AlpacaOrderError,
+            BrokerNotConfigured,
+            BrokerPaperGuardError,
+            HttpError,
+            HttpRetryableError,
+            BrokerTimeout,
+        ) as exc:
+            print(f"  [FEHLER] {exc}")
+            failures += 1
+    print("Ergebnis: alles OK" if failures == 0 else f"Ergebnis: {failures} Problem(e) gefunden")
+    if failures:
+        raise SystemExit(1)
 
 
 def _tui(args) -> None:
@@ -260,6 +330,12 @@ def build_parser() -> argparse.ArgumentParser:
     worker.add_argument("--base-quantity", default="1")
     worker.add_argument("--output")
     worker.set_defaults(func=_shadow)
+    doctor = subparsers.add_parser(
+        "doctor",
+        help="Read-only preflight: key presence, Massive endpoint access, Alpaca paper account",
+    )
+    doctor.add_argument("--symbol", default="SPY", help="Underlying used for the endpoint probes")
+    doctor.set_defaults(func=_doctor)
     paper = subparsers.add_parser(
         "paper", help="Run a resumable paper session (sandbox default, SQLite audit)"
     )
@@ -278,12 +354,12 @@ def build_parser() -> argparse.ArgumentParser:
     paper.add_argument("--slippage-bps", default="0", help="Adverse slippage in basis points")
     paper.add_argument(
         "--feed",
-        choices=("mock", "polygon"),
+        choices=("mock", "massive", "polygon"),
         default="mock",
-        help="Opt-in real market data feed ('polygon' requires POLYGON_API_KEY)",
+        help="Opt-in real market data feed ('massive' requires MASSIVE_API_KEY; 'polygon' = legacy name)",
     )
-    paper.add_argument("--symbol", default="AAPL", help="Underlying symbol for --feed polygon")
-    paper.add_argument("--as-of", help="Point-in-time ISO datetime for --feed polygon (default now)")
+    paper.add_argument("--symbol", default="AAPL", help="Underlying symbol for --feed massive")
+    paper.add_argument("--as-of", help="Point-in-time ISO datetime for --feed massive (default now)")
     paper.add_argument(
         "--state",
         default="var/paper_state.json",
@@ -321,7 +397,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         BrokerPaperGuardError,
         AlpacaOrderError,
         BrokerTimeout,
-        PolygonDataError,
+        MassiveDataError,
         HttpError,
         HttpRetryableError,
     ) as exc:

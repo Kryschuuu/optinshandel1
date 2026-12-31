@@ -249,15 +249,15 @@ def test_cli_paper_alpaca_without_keys_fails_closed_one_line(tmp_path, capsys, m
 
 
 def test_cli_paper_polygon_feed_without_key_fails_closed(tmp_path, capsys, monkeypatch):
-    monkeypatch.delenv("POLYGON_API_KEY", raising=False)
-    monkeypatch.delenv("OPTINSHANDEL_POLYGON_API_KEY", raising=False)
+    monkeypatch.delenv("MASSIVE_API_KEY", raising=False)
+    monkeypatch.delenv("OPTINSHANDEL_MASSIVE_API_KEY", raising=False)
     exit_code = main([
-        "paper", "--feed", "polygon", "--symbol", "ABC",
+        "paper", "--feed", "massive", "--symbol", "ABC",
         "--state", str(tmp_path / "s.json"), "--audit", str(tmp_path / "a.db"),
     ])
     captured = capsys.readouterr()
     assert exit_code == 1
-    assert "POLYGON_API_KEY" in captured.err
+    assert "MASSIVE_API_KEY" in captured.err
     assert "Traceback" not in captured.err
 
 
@@ -274,7 +274,7 @@ def test_shadow_paper_remains_the_default_execution_mode():
 def test_env_example_contains_names_only_for_vendor_secrets():
     text = (ROOT / ".env.example").read_text(encoding="utf-8")
     secret_names = (
-        "POLYGON_API_KEY",
+        "MASSIVE_API_KEY",
         "ALPACA_PAPER_API_KEY",
         "ALPACA_PAPER_API_SECRET",
     )

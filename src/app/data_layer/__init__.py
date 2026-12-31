@@ -7,8 +7,8 @@ from app.data_layer.factory import (
     UnconfiguredMarketDataAdapter,
     create_market_data_adapter,
 )
+from app.data_layer.massive import EndpointProbe, MassiveDataError, MassiveMarketDataAdapter
 from app.data_layer.mock import MockMarketDataAdapter
-from app.data_layer.polygon import PolygonDataError, PolygonMarketDataAdapter
 from app.data_layer.regime import RegimeClassifier
 
 __all__ = [
@@ -18,8 +18,9 @@ __all__ = [
     "MockMarketDataAdapter",
     "PointInTimeCache",
     "PointInTimeMarketDataAdapter",
-    "PolygonDataError",
-    "PolygonMarketDataAdapter",
+    "EndpointProbe",
+    "MassiveDataError",
+    "MassiveMarketDataAdapter",
     "RegimeClassifier",
     "SUPPORTED_EXTENSION_POINTS",
     "SnapshotNotFoundError",

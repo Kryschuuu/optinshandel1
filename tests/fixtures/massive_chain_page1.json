@@ -1,7 +1,7 @@
 {
   "status": "OK",
   "request_id": "recorded-chain-page-1",
-  "next_url": "https://api.polygon.io/v3/snapshot/options/ABC?cursor=page2&limit=250&sort=ticker&order=asc",
+  "next_url": "https://api.massive.com/v3/snapshot/options/ABC?cursor=page2&limit=250&sort=ticker&order=asc",
   "results": [
     {
       "details": {
