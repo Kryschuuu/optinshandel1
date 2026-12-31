@@ -116,7 +116,7 @@ def _validate_instrument(intent: TradeIntent) -> None:
             raise BrokerInstrumentError(
                 f"Leg symbol {shown!r} is not an OCC option symbol (expected e.g. "
                 "ABC260220P00100000). The built-in demo uses synthetic symbols; pass "
-                "--data with real OCC symbols or use --feed polygon."
+                "--data with real OCC symbols or use --feed massive."
             )
         if leg.quantity != leg.quantity.to_integral_value() or leg.quantity <= 0:
             raise BrokerInstrumentError("Option contract quantity must be a positive whole number")

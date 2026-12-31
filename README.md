@@ -1,10 +1,12 @@
 # Optinshandel1 — Alpha Options Research & Execution
 
-**Version:** `0.1.0-alpha.4`
+**Version:** `0.1.0-alpha.5`
 
 **Status:** Alpha / Research & Sandbox
 
 **Standard:** `EXECUTION_MODE=SHADOW_PAPER`
+
+**Anleitung:** Dashboard starten, erstes Paper-Trading mit echten Daten und Backtests mit historischen Daten: [docs/ANLEITUNG.md](docs/ANLEITUNG.md). Schnellstart: `make install && make test && make demo`.
 
 Optinshandel1 ist eine modulare Python-/FastAPI-Anwendung für regelbasierte Options-Recherche, Backtests, Shadow-Auswertung und ein deterministisches Risk-Gate. Sie enthält Referenzimplementierungen für **AMP 1-2-2** und **35-35-35**. Es gibt **keine garantierte ROI**, keine Renditeversprechen und keine automatisch promoted Live-Strategie. Diese Software ist keine Anlageberatung.
 
@@ -107,7 +109,7 @@ pip install -e '.[tui]'
 python -m app tui --strategy playbook3535 --data examples/my_snapshots.json
 ```
 
-**Grenzen der Alpha-Version:** Der Standardlauf nutzt Mock-/Demo-/Dateidaten und den flüchtigen Sandbox-Broker (Fills idealisiert zum Limit; Kosten werden dort über `--fee-per-leg`/`--slippage-bps` modelliert). Echte Daten (`--feed polygon`) und echte Paper-Orders (`--broker alpaca`) sind **opt-in** und erfordern Keys. `margin_used` ist eine Alpha-Näherung (Summe `max_loss` offener Positionen), kein SPAN-/Portfolio-Margin. Ein API-Endpunkt `POST /api/v1/execution/paper` existiert, antwortet aber nur dann mit Fills, wenn der Server mit `EXECUTION_MODE=PAPER` gestartet wurde (fail-closed, sonst `MODE_NOT_ENABLED_IN_CONFIG`).
+**Grenzen der Alpha-Version:** Der Standardlauf nutzt Mock-/Demo-/Dateidaten und den flüchtigen Sandbox-Broker (Fills idealisiert zum Limit; Kosten werden dort über `--fee-per-leg`/`--slippage-bps` modelliert). Echte Daten (`--feed massive`) und echte Paper-Orders (`--broker alpaca`) sind **opt-in** und erfordern Keys. `margin_used` ist eine Alpha-Näherung (Summe `max_loss` offener Positionen), kein SPAN-/Portfolio-Margin. Ein API-Endpunkt `POST /api/v1/execution/paper` existiert, antwortet aber nur dann mit Fills, wenn der Server mit `EXECUTION_MODE=PAPER` gestartet wurde (fail-closed, sonst `MODE_NOT_ENABLED_IN_CONFIG`).
 
 ## 3. API und Dashboard
 
@@ -248,20 +250,20 @@ Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-/Marg
 
 ## 8. Adapter und Credentials
 
-Alpha-Stand (`0.1.0-alpha.4`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
+Alpha-Stand (`0.1.0-alpha.5`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
 
 | Kategorie | Name | Aktivierung | Keys (nur Umgebung) |
 |---|---|---|---|
 | Marktdaten | `mock` (Default) | `OPTINSHANDEL_DATA_ADAPTER=mock` | keine |
-| Marktdaten | `polygon` | `OPTINSHANDEL_DATA_ADAPTER=polygon` bzw. `--feed polygon` | `POLYGON_API_KEY` |
+| Marktdaten | `massive` (früher Polygon.io) | `OPTINSHANDEL_DATA_ADAPTER=massive` bzw. `--feed massive` | `MASSIVE_API_KEY` (Legacy: `POLYGON_API_KEY`) |
 | Broker | `sandbox` / `mock` (Default) | `OPTINSHANDEL_BROKER_ADAPTER=sandbox` | keine |
 | Broker | `alpaca` (Alpaca Paper) | `OPTINSHANDEL_BROKER_ADAPTER=alpaca` bzw. `--broker alpaca` | `ALPACA_PAPER_API_KEY` (`PK`-Prefix), `ALPACA_PAPER_API_SECRET` |
 
-Details: [docs/ADAPTERS.md](docs/ADAPTERS.md). Alle Vendor-Zugriffe laufen über einen injizierbaren Transport; Tests nutzen Fixtures/Fakes und **kein Netzwerk**. Live-Smoke-Tests sind opt-in (`make smoke-polygon`, `make smoke-alpaca-paper`), lesen nur und werden ohne Keys übersprungen.
+Details: [docs/ADAPTERS.md](docs/ADAPTERS.md). Alle Vendor-Zugriffe laufen über einen injizierbaren Transport; Tests nutzen Fixtures/Fakes und **kein Netzwerk**. Live-Smoke-Tests sind opt-in (`make smoke-massive`, `make smoke-alpaca-paper`; `make doctor` prüft je Massive-Endpunkt den Zugriff), lesen nur und werden ohne Keys übersprungen.
 
 Marktdaten und Broker sind Protocols, keine erfundenen SDK-Aufrufe:
 
-- Marktdaten-Erweiterungspunkte: FlashAlpha, ORATS, Polygon, ThetaData, CBOE.
+- Marktdaten-Erweiterungspunkte: FlashAlpha, ORATS, ThetaData, CBOE. Massive (früher Polygon.io) ist implementiert.
 - Broker-Erweiterungspunkte: Tradier, tastytrade, Interactive Brokers, TradeStation, Schwab.
 - Alpha enthält `MockMarketDataAdapter` und `SandboxBrokerAdapter` (`paper_mode=True`).
 - Ein nicht implementierter Vendor-Name wirft `AdapterNotConfigured`; er erfindet keine Endpoint- oder SDK-Logik.
@@ -269,7 +271,7 @@ Marktdaten und Broker sind Protocols, keine erfundenen SDK-Aufrufe:
 
 ### API-Keys und Secrets
 
-Für Mock-/Shadow-Läufe sind keine API-Keys erforderlich. Für spätere Adapter werden die jeweiligen Vendor-Schlüssel ausschließlich über den Secret Manager der Deployment-Umgebung bereitgestellt (beispielsweise `FLASHALPHA_API_KEY`, `POLYGON_API_KEY`, `THETADATA_API_KEY` oder `CBOE_API_KEY`). Broker-Zugänge werden erst nach einer expliziten Adapter-Implementierung und Freigabe konfiguriert. Schlüssel niemals in `.env`-Commits, Logs, Snapshot-Dateien, URLs oder Chat schreiben.
+Für Mock-/Shadow-Läufe sind keine API-Keys erforderlich. Für spätere Adapter werden die jeweiligen Vendor-Schlüssel ausschließlich über den Secret Manager der Deployment-Umgebung bereitgestellt (beispielsweise `MASSIVE_API_KEY`, `FLASHALPHA_API_KEY`, `THETADATA_API_KEY` oder `CBOE_API_KEY`). Broker-Zugänge werden erst nach einer expliziten Adapter-Implementierung und Freigabe konfiguriert. Schlüssel niemals in `.env`-Commits, Logs, Snapshot-Dateien, URLs oder Chat schreiben.
 
 **Alpaca-Diagnose:** Mit `--broker alpaca` läuft vor der Session ein Preflight (`GET /v2/account`). Ist das Konto gesperrt oder hat keine Options-Berechtigung (`options_trading_level == 0`), bricht der Lauf mit einer einzeiligen Meldung ab. Orders benötigen echte OCC-Symbole (z. B. `AAPL260821P00100000`), daher ist `--data` mit echten Snapshots Pflicht (Demo-Daten werden abgelehnt). Abgelehnte Orders zeigen `Reason: <code>` im Event (z. B. `ALPACA_HTTP_422_40310000`). Fehlgeschlagene Snapshots werden beim Resume erneut versucht. Ohne Netzwerkzugriff lässt sich das Verhalten nur mit Fakes prüfen; die echte Paper-Antwort bitte mit eigenem Key lokal verifizieren.
 
@@ -295,7 +297,8 @@ pytest                         # Unit-/IntegrationTests (offline, ohne Keys)
 ruff check src tests          # statische Checks
 python -m app demo            # deterministischer Smoke-Lauf
 
-make smoke-polygon            # opt-in, read-only; ohne POLYGON_API_KEY+OPTINSHANDEL_LIVE_SMOKE=1 wird übersprungen
+make doctor                   # read-only Preflight: Massive-Endpunkte und Alpaca-Paper-Konto
+make smoke-massive            # opt-in, read-only; ohne MASSIVE_API_KEY+OPTINSHANDEL_LIVE_SMOKE=1 wird übersprungen
 make smoke-alpaca-paper       # opt-in, read-only Auth-Check; platziert keine Order
 
 # Docker (nach cp .env.example .env)
@@ -319,4 +322,4 @@ Weitere Dokumente:
 
 ## 11. Version und Lizenz
 
-Alpha `0.1.0-alpha.4` (Paper-Trading-Stufe: Polygon-Datenfeed, Alpaca-Paper-Broker, Kosten-/Margin-Modell, überarbeitetes Paper-Dashboard). Vorheriger Stand `0.1.0-alpha.3`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.
+Alpha `0.1.0-alpha.5` (Paper-Trading-Stufe: Massive-Datenfeed (früher Polygon.io), Alpaca-Paper-Broker, Kosten-/Margin-Modell, Paper-Dashboard, `doctor`-Preflight). Vorheriger Stand `0.1.0-alpha.4`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.

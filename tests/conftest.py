@@ -138,3 +138,28 @@ def _isolate_settings_cache():
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+_VENDOR_ENV_NAMES = (
+    "MASSIVE_API_KEY",
+    "OPTINSHANDEL_MASSIVE_API_KEY",
+    "POLYGON_API_KEY",
+    "OPTINSHANDEL_POLYGON_API_KEY",
+    "ALPACA_PAPER_API_KEY",
+    "OPTINSHANDEL_ALPACA_PAPER_API_KEY",
+    "ALPACA_PAPER_API_SECRET",
+    "OPTINSHANDEL_ALPACA_PAPER_API_SECRET",
+)
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_settings(monkeypatch):
+    """Tests must not read a developer's real .env or inherit vendor keys from the shell.
+
+    Tests that need a .env read it explicitly via ``Settings(_env_file=path)``.
+    """
+    from app.config import Settings
+
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    for name in _VENDOR_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)

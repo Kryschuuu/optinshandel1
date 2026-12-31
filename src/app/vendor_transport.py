@@ -26,11 +26,21 @@ class HttpError(RuntimeError):
     ``vendor_code`` is the numeric error code some vendors put in the JSON body
     (Alpaca: ``{"code": 40310000, ...}``).  Only that integer is kept; the free-text
     vendor message is never copied into errors, logs or audit events.
+
+    ``vendor_status`` is the machine status token some vendors use instead of a
+    number (Massive: ``{"status": "NOT_AUTHORIZED"}``); callers validate it before use.
     """
 
-    def __init__(self, status_code: int, message: str, vendor_code: int | None = None) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        message: str,
+        vendor_code: int | None = None,
+        vendor_status: str | None = None,
+    ) -> None:
         self.status_code = status_code
         self.vendor_code = vendor_code
+        self.vendor_status = vendor_status
         super().__init__(message)
 
 
@@ -116,6 +126,20 @@ class UrllibHttpTransport:
             raise HttpRetryableError(f"Vendor transport failure: {type(exc).__name__}") from exc
 
 
+def _vendor_status(text: str) -> str | None:
+    """Extract only a short upper-case ``status`` token from a JSON error body."""
+    if not text:
+        return None
+    try:
+        payload = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    status = payload.get("status") if isinstance(payload, Mapping) else None
+    if isinstance(status, str) and len(status) <= 41 and status.replace("_", "").isalpha() and status.isupper():
+        return status
+    return None
+
+
 def _vendor_code(text: str) -> int | None:
     """Extract only an integer ``code`` from a JSON error body; ignore everything else."""
     if not text:
@@ -163,7 +187,10 @@ def request_with_retry(
             continue
         if response.status_code >= 400:
             raise HttpError(
-                response.status_code, "Vendor rejected the request", _vendor_code(response.text)
+                response.status_code,
+                "Vendor rejected the request",
+                _vendor_code(response.text),
+                _vendor_status(response.text),
             )
         return response
     raise HttpRetryableError("Exhausted vendor retries")

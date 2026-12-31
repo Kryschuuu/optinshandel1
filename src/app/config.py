@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -10,12 +11,26 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.risk_gate.config import RiskConfig
 from app.schemas import ExecutionMode
 
+# Repository root (src/app/config.py -> parents[2]). A .env there is read even when the
+# process is started from a sub-directory; a .env in the current directory still wins.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _env_files() -> tuple[str, ...]:
+    candidates = [REPO_ROOT / ".env", Path.cwd() / ".env"]
+    unique: list[str] = []
+    for candidate in candidates:
+        resolved = str(candidate.resolve())
+        if resolved not in unique:
+            unique.append(resolved)
+    return tuple(unique)
+
 
 class Settings(BaseSettings):
     """Flat settings make .env and container configuration easy to audit."""
 
     model_config = SettingsConfigDict(
-        env_prefix="OPTINSHANDEL_", env_file=".env", extra="ignore", case_sensitive=False
+        env_prefix="OPTINSHANDEL_", env_file=_env_files(), extra="ignore", case_sensitive=False
     )
 
     environment: str = "alpha"
@@ -29,11 +44,22 @@ class Settings(BaseSettings):
 
     # Vendor credentials are read from the environment/secret manager only.
     # SecretStr masks them in repr() and str(); never log or serialize them.
-    polygon_api_key: SecretStr | None = Field(
+    # Massive (früher Polygon.io): MASSIVE_API_KEY; POLYGON_API_KEY stays accepted.
+    massive_api_key: SecretStr | None = Field(
         default=None,
-        validation_alias=AliasChoices("OPTINSHANDEL_POLYGON_API_KEY", "POLYGON_API_KEY"),
+        validation_alias=AliasChoices(
+            "OPTINSHANDEL_MASSIVE_API_KEY",
+            "MASSIVE_API_KEY",
+            "OPTINSHANDEL_POLYGON_API_KEY",
+            "POLYGON_API_KEY",
+        ),
     )
-    polygon_base_url: str = "https://api.polygon.io"
+    massive_base_url: str = Field(
+        default="https://api.massive.com",
+        validation_alias=AliasChoices(
+            "OPTINSHANDEL_MASSIVE_BASE_URL", "OPTINSHANDEL_POLYGON_BASE_URL"
+        ),
+    )
     alpaca_paper_api_key: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices("OPTINSHANDEL_ALPACA_PAPER_API_KEY", "ALPACA_PAPER_API_KEY"),
@@ -77,8 +103,8 @@ class Settings(BaseSettings):
     risk_kelly_fraction: Decimal = Field(default=Decimal("0.25"), gt=0, le=Decimal("1"))
     risk_max_kelly_fraction: Decimal = Field(default=Decimal("1"), gt=0, le=Decimal("1"))
 
-    def polygon_api_key_value(self) -> str | None:
-        return self.polygon_api_key.get_secret_value() if self.polygon_api_key else None
+    def massive_api_key_value(self) -> str | None:
+        return self.massive_api_key.get_secret_value() if self.massive_api_key else None
 
     def alpaca_paper_api_key_value(self) -> str | None:
         return self.alpaca_paper_api_key.get_secret_value() if self.alpaca_paper_api_key else None

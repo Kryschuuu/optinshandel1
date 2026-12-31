@@ -43,7 +43,7 @@ def test_mock_adapter_returns_none_for_missing_point_in_time_data():
 
 
 def test_unconfigured_vendor_fails_explicitly():
-    adapter = create_market_data_adapter("polygon")
+    adapter = create_market_data_adapter("massive")
     with pytest.raises(AdapterNotConfigured):
         adapter.get_snapshot("ABC", make_demo_snapshots()[0].as_of)
 

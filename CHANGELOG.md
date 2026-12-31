@@ -2,6 +2,44 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.5] - 2026-12-30
+
+### Changed
+
+- **Polygon.io heißt jetzt Massive** (`https://api.massive.com`). Code, Doku und Konfiguration verwenden `massive`: Modul `app.data_layer.massive` (`MassiveMarketDataAdapter`, `MassiveDataError`), CLI `--feed massive`, `OPTINSHANDEL_DATA_ADAPTER=massive`, Key `MASSIVE_API_KEY`, Make-Ziel `smoke-massive`. Die alten Namen funktionieren weiter: `POLYGON_API_KEY`, `OPTINSHANDEL_POLYGON_BASE_URL`, `--feed polygon`, `app.data_layer.polygon` (Alias-Modul). Der Host `api.polygon.io` bleibt zulässig.
+- `.env.example`: `OPTINSHANDEL_MASSIVE_BASE_URL=https://api.massive.com` statt des alten Polygon-Hosts; Secret-Namen dokumentiert, keine Werte.
+- Die Paper-Ausgabe schreibt am Ende eine Entscheidungszeile auf stderr (`paper decisions: <action>/<grund>=<anzahl>`). Ein Lauf ohne Order wegen unvollständigem Regime bekommt zusätzlich einen Hinweis, dass dies das fail-closed-Verhalten ist.
+- Tests sind hermetisch: `tests/conftest.py` schaltet die `.env` des Entwicklers ab und entfernt Vendor-Keys aus der Shell. Tests, die die `.env` lesen, übergeben den Pfad explizit.
+
+### Added
+
+- **`python -m app doctor [--symbol SPY]`** (`make doctor`): read-only Preflight. Prüft je Massive-Endpunkt (Stocks-Snapshot, `I:VIX` über Indices, Options-Chain) und den Alpaca-Paper-Account; meldet pro Zeile `OK` oder den Fehlergrund; Exit 1 bei Problemen. Keys werden nie ausgegeben.
+- `MassiveMarketDataAdapter.probe(symbol)` liefert die Ergebnisse der Endpunkt-Prüfung als `EndpointProbe`.
+- Dokumentation: [docs/ANLEITUNG.md](docs/ANLEITUNG.md) mit Dashboard-Start, erstem Live-Paper-Lauf mit echten Daten, Backtests mit historischen Snapshot-Dateien, ehrlicher Grenzliste und Fehlerbehebung.
+- `.env` wird auch gelesen, wenn ein Befehl aus einem Unterordner startet (Repo-Root-`.env` zusätzlich zum aktuellen Verzeichnis).
+
+### Fixed
+
+- **Massive-Adapter gegen die dokumentierten Antwortformate korrigiert.** Vorher erwartete der Underlying-Abruf ein `results.last`-Objekt; Massive liefert `ticker.lastTrade.p` (Preis) und `ticker.lastTrade.t` (Nanosekunden). Der Abruf brach deshalb nach jedem HTTP 200 ab.
+- **VIX-Endpunkt**: `/v2/snapshot/locale/us/markets/indices/tickers/VIX` ist nicht der Index-Endpunkt. Verwendet wird jetzt `GET /v3/snapshot/indices?ticker=I:VIX` (`value`, `last_updated` in Nanosekunden). Ein fehlender Index-Plan ist best-effort: das Regime wird `UNKNOWN`, der Grund steht in `regime.metadata.vix_unavailable_reason`, der Lauf bricht nicht ab.
+- **Fehlermeldungen wurden unbrauchbar**: `Vendor rejected the request` nannte weder Endpunkt noch Grund. Jetzt: `Massive <endpunkt> rejected the request: HTTP <status> <STATUS-TOKEN>` mit Hinweis je Status (401 Key, 403 Plan, 429 Limit). Reason-Code `MASSIVE_HTTP_<status>[_<TOKEN>]`. Der Transport übernimmt zusätzlich das maschinelle `status`-Token der Antwort (`HttpError.vendor_status`), nie Freitext.
+- **Leere Options-Chain** nennt jetzt die häufigsten Überspring-Gründe.
+- **Makefile** findet die `.venv` über den absoluten Pfad des Repos (vorher `make smoke-*` relativ zum Arbeitsverzeichnis, Fehler 127). Ohne `.venv` wird die aktive Umgebung oder `python3` genutzt.
+- **Fixtures** `tests/fixtures/massive_*.json` (vorher `polygon_*.json`) entsprechen den dokumentierten Formaten. Die alten Fixtures verwendeten erfundene Felder, die Tests bestätigten also nur das falsche Format.
+- Die `.env` mit `MASSIVE_API_KEY` (oder dem alten Namen) wird gelesen; `repr` des Settings-Objekts bleibt maskiert.
+
+### Known limits (not fixed in this release)
+
+- Massive liefert kein `iv_20d_hv_ratio` und keinen `tail_risk_score`. Die eingebauten Strategien handeln deshalb im Live-Paper-Lauf **nicht** (`MISSING_OR_INCOMPLETE_REGIME`). Die Entscheidung über die Regime-Quelle steht aus, siehe [docs/ANLEITUNG.md](docs/ANLEITUNG.md#6-offene-entscheidung-regime-eingaben).
+- Der Kill-Switch im Dashboard wirkt nur auf den API-Prozess und stoppt keinen `paper`-Lauf. Offen, siehe Anleitung Abschnitt 5.
+- Kein Downloader für historische Massive-Daten; Backtests laufen auf Snapshot-Dateien.
+- Live-Verifikation gegen Massive und Alpaca Paper steht aus (keine Netzwerkverbindung und keine Keys in der Entwicklungsumgebung). `make doctor` und `make smoke-massive` sind dafür vorgesehen.
+
+### Tests
+
+- `pytest`: 198 passed, 2 skipped (Live-Smoke ohne Keys). Ruff: `All checks passed`.
+- Neu: `tests/test_massive_adapter.py` (Mapping gegen Fixtures, Fehlercodes 401/403, VIX best-effort, Host-Allowlist, Legacy-Env, `.env`-Pfad, `probe()`), `tests/test_massive_cli.py` (Key-Fehler einzeilig, Legacy-Feed, `doctor` mit und ohne Key, Entscheidungszeile).
+
 ## [0.1.0-alpha.4] - 2026-12-30
 
 GUI-/Dashboard-Release: überarbeitetes, responsives Layout und erweitertes Session-Read-Modell. Suite nach dem Release: **178 passed, 2 skipped** (Live-Smoke ohne Keys), `ruff check src tests` sauber.
