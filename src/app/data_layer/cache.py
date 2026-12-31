@@ -1,4 +1,5 @@
 """Thread-safe point-in-time cache with lookahead protection."""
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -35,7 +36,9 @@ class PointInTimeCache:
             ]
             if not candidates:
                 if required:
-                    raise SnapshotNotFoundError(f"No point-in-time snapshot for {symbol} at {as_of}")
+                    raise SnapshotNotFoundError(
+                        f"No point-in-time snapshot for {symbol} at {as_of}"
+                    )
                 return None
             selected = candidates[-1]
             result = selected.model_copy(deep=True)

@@ -163,3 +163,6 @@ def _hermetic_settings(monkeypatch):
     monkeypatch.setitem(Settings.model_config, "env_file", None)
     for name in _VENDOR_ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
+    # Only Massive by default: the fallback sources (Sugra, Yahoo) are reached only by tests
+    # that set the order explicitly, so no test contacts Yahoo or Sugra by accident.
+    monkeypatch.setenv("OPTINSHANDEL_DATA_PROVIDER_ORDER", "massive")

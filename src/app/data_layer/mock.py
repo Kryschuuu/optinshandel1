@@ -1,4 +1,5 @@
 """Deterministic sandbox market-data adapter."""
+
 from __future__ import annotations
 
 from datetime import datetime

@@ -2,6 +2,35 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.6] - 2026-12-30
+
+### Added
+
+- **Datenquellen-Rotation `--feed auto`.** Quellen werden pro Anfrage in der Reihenfolge `OPTINSHANDEL_DATA_PROVIDER_ORDER` (Standard `massive,sugra,yahoo`) probiert; die erste erfolgreiche Quelle liefert den Snapshot. Rotiert wird bei Entitlement- (403), Auth- (401), Rate-Limit- (429), Server-, Transport- und Schemafehlern sowie bei leeren Ketten. Nicht rotiert wird bei `ValueError` (Eingabefehler) und bei `None` (Anfrage bleibt auf einer Quelle, damit Point-in-time nicht gemischt wird). Ein Snapshot stammt immer aus **einer** Quelle.
+- **Cooldown** (`OPTINSHANDEL_PROVIDER_COOLDOWN_SECONDS`, Standard 300): eine gescheiterte Quelle wird für diese Zeit übersprungen. Das schont Kontingente, z. B. Sugra Free mit 50 Anfragen pro Tag.
+- **Sugra-Adapter** (`app.data_layer.sugra`, Schlüssel `SUGRA_API_KEY`, `x-api-key`-Header). Die Endpunkte für Kurs, Verfallstage und Optionskette sind **nicht gegen eine echte Antwort verifiziert**; sie stehen in konstanten `PATH_*`-Werten. Jede Abweichung im Antwortschema endet mit `sugra_schema_*` und rotiert weiter, statt einen Wert zu schätzen. Dokumentiert belegt sind der `data`/`meta`-Umschlag, `meta.data_time` und `/api/v1/cboe/volatility` für den VIX.
+- **Yahoo-Finance-Adapter** (`app.data_layer.yahoo`, ohne Key, optional über `pip install -e .[yahoo]`). Nur live, meist 15–20 Min. verzögert, ohne Greeks. Historische `as_of`-Anfragen werden abgelehnt (`yahoo_live_only`), nicht zurückdatiert.
+- **Gemeinsamer Snapshot-Aufbau** (`app.data_layer.snapshot_builder`) für Sugra und Yahoo: gleiche Regime-Semantik wie Massive, `INCOMPLETE` bei fehlenden IV/HV- und Tail-Risk-Feldern.
+- **`doctor` prüft jede Quelle** in Rotationsreihenfolge. Quellen ohne Key werden als `übersprungen` gezeigt, nicht als Fehler. Am Ende steht, welche Quelle für das Symbol vollständig nutzbar ist.
+- **Herkunftszeile** bei `paper --feed auto`: `data source: <quelle> [massive failed (MASSIVE_HTTP_403_NOT_AUTHORIZED); ...]` auf stderr.
+- Tests: `tests/test_failover_sources.py` (Rotation, Cooldown, Eingabefehler nicht rotiert, Sugra-Header-Key und Schemafehler, Yahoo-Mapping und Live-Grenze, Factory, CLI).
+
+### Changed
+
+- Die Test-Umgebung setzt standardmäßig `OPTINSHANDEL_DATA_PROVIDER_ORDER=massive`, damit kein Test ungewollt Yahoo oder Sugra erreicht.
+- `OPTINSHANDEL_DATA_ADAPTER=auto` ist als Option dokumentiert.
+
+### Known limits
+
+- Sugra-Endpunkte und -Felder sind nicht gegen die Live-API verifiziert. Der Free-Key (50 Anfragen/Tag) reicht für einen ersten Test von `python -m app doctor`.
+- Yahoo ist inoffiziell, ohne SLA, und liefert verzögerte Daten. Es ist die letzte Stufe, kein Ersatz für eine lizenzierte Echtzeitquelle.
+- Die Standardreihenfolge enthält Massive. Ohne Massive-Key und Sugra-Key fällt die Rotation auf Yahoo (falls `yfinance` installiert ist) und sonst auf eine klare Fehlermeldung zurück.
+- Live-Verifikation gegen alle drei Quellen steht aus (keine Netzwerkverbindung zu den Anbietern in der Entwicklungsumgebung).
+
+### Tests
+
+- `pytest`: 233 passed, 2 skipped (Live-Smoke ohne Keys). Ruff: sauber.
+
 ## [0.1.0-alpha.5] - 2026-12-30
 
 ### Changed

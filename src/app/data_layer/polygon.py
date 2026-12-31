@@ -3,6 +3,7 @@
 Use :mod:`app.data_layer.massive`. The old names remain importable so existing
 code and scripts keep working.
 """
+
 from __future__ import annotations
 
 from app.data_layer.massive import (  # noqa: F401

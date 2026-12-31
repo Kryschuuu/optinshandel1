@@ -18,6 +18,8 @@
 
 ## Paper mit echten Daten/Orders (opt-in)
 
+Empfohlener Ablauf mit Rotation: `make doctor` (zeigt je Quelle, was geht), dann `python -m app paper --feed auto --symbol SPY --fresh`. Die stderr-Zeile `data source:` zeigt, welche Quelle geliefert hat. Der Ausfall einer einzelnen Quelle wird in dieser Zeile sichtbar und bricht den Lauf nicht ab. Der Lauf endet nur, wenn **alle** konfigurierten Quellen ausfallen.
+
 1. Keys ausschließlich in der Umgebung/Secret-Manager oder einer nicht versionierten `.env` setzen: `MASSIVE_API_KEY` (früher `POLYGON_API_KEY`, wird weiter gelesen), `ALPACA_PAPER_API_KEY` (PK-Prefix), `ALPACA_PAPER_API_SECRET`. Nie in `.env`-Commits, Logs oder Chat.
 2. Read-only Preflight: `make doctor` (je Massive-Endpunkt OK/Fehler, Alpaca-Konto). Smoke: `make smoke-massive` und `make smoke-alpaca-paper` (benötigen `OPTINSHANDEL_LIVE_SMOKE=1`; ohne Keys werden sie übersprungen).
 3. Paper-Session: `python -m app paper --feed massive --symbol SPY --broker alpaca --fresh --state var/paper_state.json --audit var/audit/paper.sqlite3 --fee-per-leg 1 --slippage-bps 100` (ausführliche Schritt-für-Schritt-Anleitung: [ANLEITUNG.md](ANLEITUNG.md)). Ohne Keys bricht der Lauf mit einer einzeiligen Fehlermeldung (Exit 1) ab.
