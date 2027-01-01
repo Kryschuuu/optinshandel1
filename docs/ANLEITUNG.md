@@ -29,7 +29,7 @@ make test             # Offline-Tests (kein Netzwerk, keine Keys nötig)
 make demo             # deterministischer Demo-Lauf
 ```
 
-Erwartung: `make test` endet mit `233 passed, 2 skipped` (die zwei übersprungenen Tests sind die Live-Smoke-Tests ohne Keys). Exit-Code 0.
+Erwartung: `make test` endet mit `250 passed, 2 skipped` (die zwei übersprungenen Tests sind die Live-Smoke-Tests ohne Keys). Exit-Code 0.
 
 Falls du `make` in einem Unterordner des Repos aufrufst, findet das Makefile die `.venv` trotzdem (absoluter Pfad). Eine aktive virtuelle Umgebung hat Vorrang; sonst nimmt es die `.venv` im Repo, dann `python3`.
 
@@ -58,6 +58,29 @@ Die `.env` wird auch dann gelesen, wenn du den Befehl aus einem Unterordner star
 
 ---
 
+## Paper-Bot starten (Kurzweg)
+
+Der Bot holt Live-Daten, entscheidet alle 15 Minuten und simuliert die Fills lokal. Es fließt kein Geld.
+
+1. Pakete installieren (im aktiven virtualenv): `pip install -e '.[dev,yahoo]'`
+2. In `.env` eintragen:
+
+   ```bash
+   OPTINSHANDEL_PAPER_INITIAL_EQUITY=10000   # Startkapital in USD
+   OPTINSHANDEL_PAPER_TAIL_RISK_SCORE=0.30   # deine Einschätzung, 0 bis 1; über 0.80 kein Einstieg
+   OPTINSHANDEL_DATA_PROVIDER_ORDER=yahoo,sugra   # schont die 50 Sugra-Anfragen pro Tag
+   ```
+
+3. `make doctor`, dann einmal `make bot-fresh` (neue Session mit dem konfigurierten Kapital), später `make bot` (setzt fort).
+4. In einem zweiten Terminal `make serve` und http://localhost:8000 öffnen.
+
+Standardstrategie `putspread`: verkauft einen Put mit Delta um −0,35 auf SPY und kauft den Put 5 USD darunter. Der maximale Verlust ist Breite × 100 minus Prämie (unter 500 USD). Geschlossen wird bei 65 % der Prämie; ein Stop-Loss existiert nicht. Nach Verfall wird zum inneren Wert abgerechnet. `playbook3535` braucht für SPY über 60.000 USD Deckung und handelt mit 10.000 USD nicht.
+
+- Delta berechnet der Bot per Black-Scholes aus der IV der Quelle, IV/HV20 aus ATM-IV und Yahoo-Tagesschlusskursen. Das sind Näherungen.
+- Außerhalb der US-Handelszeiten (ca. 15:30 bis 22:00 Uhr deutscher Zeit) trifft der Bot keine Entscheidung.
+- Fills zum Limitpreis sind optimistischer als ein echter Markt.
+- `--broker alpaca` sendet Orders an das Alpaca-Paper-Konto (`python -m app bot --broker alpaca`). Das Startkapital des Bots bleibt die Einstellung oben, nicht der Alpaca-Kontostand.
+
 ## 2. Dashboard laden
 
 Das Dashboard zeigt den Zustand einer Paper-Session: KPIs, Equity-Kurve, offene Positionen, Trades, Events, Audit-Kettenstatus und die Kill-Switch-Bedienung.
@@ -84,7 +107,7 @@ Der Default bindet an `0.0.0.0`, also an alle Netzwerkschnittstellen. Die API ha
 OPTINSHANDEL_API_HOST=127.0.0.1
 ```
 
-**Woher die Daten kommen.** Das Dashboard liest nur den gespeicherten Session-State (Standard: `var/paper_state.json`, Pfad über `OPTINSHANDEL_PAPER_STATE_PATH`). Es holt selbst keine Marktdaten und sendet keine Orders. Ohne vorherigen Paper-Lauf ist die Ansicht leer.
+**Woher die Daten kommen.** Das Dashboard liest nur den gespeicherten Session-State (Standard: `var/paper_state.json`, Pfad über `OPTINSHANDEL_PAPER_STATE_PATH`). Es holt selbst keine Marktdaten und sendet keine Orders. Ohne vorherigen Paper-Lauf ist die Ansicht leer. Bot und Replay teilen sich diese Datei; der Replay überschreibt eine Bot-Session nur mit `--fresh`.
 
 Schnelle Probe mit den mitgelieferten synthetischen Beispieldaten (keine Keys, kein Netzwerk):
 
@@ -103,7 +126,7 @@ Nützliche Endpunkte (alle nur lesend, außer Kill-Switch):
 | `http://localhost:8000/api/v1/audit/events` | Audit-Events |
 | `http://localhost:8000/health` | Lebenszeichen |
 
-> **Kill-Switch – bitte lesen.** Der Kill-Switch im Dashboard wirkt nur auf den API-Prozess. Er wird **nicht** in den Paper-State geschrieben und stoppt deshalb **keinen** laufenden oder späteren `python -m app paper`-Lauf. Um einen Paper-Lauf sicher zu stoppen, beende den Prozess mit `Ctrl+C` und starte ihn nicht erneut. Eine echte, prozessübergreifende Sperre ist als offener Punkt dokumentiert (Abschnitt 5).
+> **Kill-Switch.** Der Knopf im Dashboard stoppt neue Orders des Bots ab dem nächsten Zyklus (gemeinsame Datei `var/kill_switch.json`). Auf den Replay `python -m app paper` wirkt er **nicht**; dort mit `Ctrl+C` stoppen.
 
 ---
 
@@ -276,7 +299,7 @@ Ehrlich aufgelistet, damit du Ergebnisse richtig einordnest:
 |---|---|---|
 | Live-Orders mit Massive-Daten | Massive liefert kein Regime (IV/HV, Tail-Risk). Die Strategien überspringen deshalb | Ein Live-Paper-Lauf mit Massive allein **erzeugt keine Orders**. Das ist fail-closed und kein Fehler. |
 | Historische Massive-Daten | Kein Downloader. Snapshot-Endpunkte sind nur „jetzt“ | Backtests brauchen eigene Snapshot-Dateien |
-| Kill-Switch | Wirkt nur auf den API-Prozess, nicht auf `paper`-Läufe | Paper-Lauf mit `Ctrl+C` stoppen |
+| Kill-Switch | Wirkt auf API und `bot`, nicht auf den `paper`-Replay | Replay mit `Ctrl+C` stoppen |
 | Datenverzögerung | `timeframe: DELAYED` wird nicht ausgewertet | Verzögerte Daten werden wie aktuelle behandelt |
 | Historische `as_of` im Live-Feed | Live-Snapshots werden nicht zurückdatiert; liegt der Stand nach `as_of`, gibt es keinen Snapshot | `--as-of` in der Vergangenheit schlägt fehl (fail-closed) |
 | Live-Verifikation | In der Entwicklungsumgebung gibt es keinen Zugang zu Massive und Alpaca | Die echten Antworten sind **nicht** gegen Live-Endpunkte geprüft. Das machst du mit `make doctor` und `make smoke-massive`. |

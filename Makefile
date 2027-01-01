@@ -1,4 +1,4 @@
-.PHONY: install test lint demo backtest shadow serve paper paper-costs tui doctor \
+.PHONY: install test lint demo backtest shadow serve paper paper-costs tui bot bot-fresh doctor \
 	smoke-live smoke-massive smoke-polygon smoke-alpaca-paper
 
 # Interpreter resolution: the active virtualenv first (so `make` and `python -m app`
@@ -38,16 +38,24 @@ serve:
 
 # Sandbox broker (in-memory) paper session on the bundled snapshots.
 paper:
-	$(PY) -m app paper --strategy playbook3535 --data examples/my_snapshots.json
+	$(PY) -m app paper --strategy putspread --data examples/my_snapshots.json
 
 # Same session with a modeled fee (1.00 per leg) and 100 bps adverse slippage.
 paper-costs:
-	$(PY) -m app paper --strategy playbook3535 --data examples/my_snapshots.json \
+	$(PY) -m app paper --strategy putspread --data examples/my_snapshots.json \
 		--fee-per-leg 1 --slippage-bps 100 --state var/paper_state_costs.json --fresh \
 		--audit var/audit/paper_costs.sqlite3
 
 tui:
-	$(PY) -m app tui --strategy playbook3535 --data examples/my_snapshots.json
+	$(PY) -m app tui --strategy putspread --data examples/my_snapshots.json
+
+# ---- Paper bot: live data, simulated fills (needs OPTINSHANDEL_PAPER_TAIL_RISK_SCORE)
+bot:
+	$(PY) -m app bot
+
+# Discards the saved paper session and starts again with the configured capital.
+bot-fresh:
+	$(PY) -m app bot --fresh
 
 # ---- Opt-in, env-gated, READ-ONLY live smoke (never part of `make test`) ----
 # Requires OPTINSHANDEL_LIVE_SMOKE=1 plus the vendor key(s) in the environment.

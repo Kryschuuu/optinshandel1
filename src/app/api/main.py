@@ -14,6 +14,8 @@ from app import __version__
 from app.audit_monitor import AuditLog, JsonlAuditLog
 from app.config import Settings
 from app.execution_engine import ExecutionEngine, create_broker_adapter
+from app.kill_switch_file import sync_kill_switch, write_kill_switch
+from app.paper_bot import status_path
 from app.research_agent import ResearchAgent
 from app.risk_gate import KillSwitch, RiskGate
 from app.schemas import (
@@ -37,6 +39,7 @@ def create_app(
     settings = settings or Settings()
     audit = audit_log or JsonlAuditLog(settings.audit_path)
     kill_switch = KillSwitch()
+    sync_kill_switch(settings.kill_switch_path, kill_switch)
     risk_gate = RiskGate(settings.risk_config(), kill_switch=kill_switch)
     # Explicit configuration only: 'mock'/'sandbox' keeps the in-memory broker;
     # 'alpaca' requires paper keys and hard paper-host guards.
@@ -138,6 +141,7 @@ def create_app(
     @application.post("/api/v1/kill-switch/activate")
     def activate_kill_switch(command: KillSwitchCommand) -> JSONResponse:
         snapshot = kill_switch.activate(command.reason, actor=command.actor)
+        write_kill_switch(settings.kill_switch_path, snapshot)
         audit.append(
             "kill_switch.activated",
             {"reason": command.reason, "actor": command.actor},
@@ -151,6 +155,7 @@ def create_app(
             snapshot = kill_switch.reset(actor=command.actor, confirmation=command.confirmation or "")
         except PermissionError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        write_kill_switch(settings.kill_switch_path, snapshot)
         audit.append(
             "kill_switch.reset",
             {"actor": command.actor, "confirmation": command.confirmation},
@@ -166,10 +171,17 @@ def create_app(
     def paper_session_status() -> JSONResponse:
         """Read-only view of the persisted paper session state (never mutates it)."""
         state_path = Path(settings.paper_state_path)
+        bot = None
+        try:
+            bot = json.loads(status_path(state_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
         if not state_path.is_file():
             return JSONResponse(
                 {
                     "status": "no_session",
+                    "configured_initial_equity": str(settings.paper_initial_equity),
+                    "bot": bot,
                     "state_path": str(state_path),
                     "message": "Keine Paper-Session-State-Datei vorhanden.",
                 }
@@ -256,6 +268,8 @@ def create_app(
             {
                 "status": "ok",
                 "state_path": str(state_path),
+                "configured_initial_equity": str(settings.paper_initial_equity),
+                "bot": bot,
                 "strategy": raw.get("strategy"),
                 "account_id": raw.get("account_id"),
                 "broker_kind": raw.get("broker_kind", "sandbox_in_memory"),

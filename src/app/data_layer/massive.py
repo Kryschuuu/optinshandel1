@@ -538,6 +538,30 @@ class MassiveMarketDataAdapter:
             metadata={"provider": "massive:v3/snapshot/options"},
         )
 
+    def market_access(self) -> list[tuple[str, str]]:
+        """Per market ``open``, ``plan`` (403) or an error token.
+
+        Uses the previous-day bar, which every plan level includes for its own markets.
+        Options have no fixed ticker to ask for; their chain probe covers them.
+        """
+        results: list[tuple[str, str]] = []
+        for market, ticker in (
+            ("Crypto", "X:BTCUSD"),
+            ("Currencies", "C:EURUSD"),
+            ("Stocks", "SPY"),
+            ("Indices", "I:NDX"),
+        ):
+            try:
+                self._get_json(f"/v2/aggs/ticker/{ticker}/prev")
+                state = "open"
+            except MassiveDataError as exc:
+                reason = exc.reason or "error"
+                state = "plan" if "HTTP_403" in reason else reason
+            except HttpError as exc:
+                state = f"http_{getattr(exc, 'status_code', None) or 'error'}"
+            results.append((market, state))
+        return results
+
     def probe(self, symbol: str) -> list[EndpointProbe]:
         """Read-only check of the three endpoints the paper feed needs.
 

@@ -25,6 +25,7 @@ from app.data_layer import (
     YahooFinanceAdapter,
     create_market_data_adapter,
 )
+from app.data_layer.yahoo import yahoo_daily_closes
 from app.execution_engine import (
     AlpacaOrderError,
     BrokerNotConfigured,
@@ -32,6 +33,7 @@ from app.execution_engine import (
     BrokerTimeout,
     create_broker_adapter,
 )
+from app.paper_bot import PaperBot, build_strategy, status_path
 from app.paper_session import PaperSession
 from app.strategies.factory import STRATEGY_NAMES, create_strategy
 from app.utils import json_dumps
@@ -131,6 +133,18 @@ def _run_args(args) -> dict:
     }
 
 
+def _apply_paper_defaults(args) -> None:
+    """Fill unset capital/strategy flags from OPTINSHANDEL_PAPER_* settings."""
+    settings = get_settings()
+    if args.initial_equity is None:
+        args.initial_equity = str(settings.paper_initial_equity)
+    if args.risk_budget is None:
+        equity = _decimal_arg(args.initial_equity, "--initial-equity", minimum=Decimal("0.01"))
+        args.risk_budget = str(settings.paper_risk_budget_value(equity))
+    if args.strategy is None:
+        args.strategy = settings.paper_strategy
+
+
 def _print_rotation(adapter) -> None:
     """One stderr line: which source served the snapshot and why earlier ones were skipped."""
     diagnostics = getattr(adapter, "last_diagnostics", None) or {}
@@ -149,7 +163,71 @@ def _print_rotation(adapter) -> None:
     print(f"data source: {served}{detail}", file=sys.stderr)
 
 
+def _bot(args) -> None:
+    """Run the paper bot until Ctrl-C (or one cycle with --once)."""
+    _apply_paper_defaults(args)
+    settings = get_settings().model_copy(update={"broker_adapter": args.broker})
+    if args.interval:
+        settings = settings.model_copy(update={"paper_interval_seconds": max(args.interval, 60)})
+    symbol = (args.symbol or settings.paper_symbol).strip().upper()
+    adapter = create_market_data_adapter("auto", settings=settings)
+    broker = create_broker_adapter(args.broker, settings)
+    if args.broker != "sandbox":
+        broker.check_account()  # type: ignore[attr-defined]
+    audit = SQLiteAuditLog(args.audit)
+    try:
+        session = PaperSession(
+            build_strategy(args.strategy, settings),
+            **_run_args(args),
+            settings=settings,
+            broker=broker,
+            audit_log=audit,
+        )
+        bot = PaperBot(
+            session,
+            adapter,
+            settings,
+            symbol=symbol,
+            history=yahoo_daily_closes,
+            state_path=args.state,
+        )
+        state = Path(args.state)
+        if not args.fresh and state.is_file():
+            if not status_path(state).is_file():
+                raise ValueError(
+                    f"{state} stammt nicht vom Bot (z. B. aus `make paper`). Neu beginnen mit "
+                    "--fresh (`make bot-fresh`)."
+                )
+            _resume(session, args.state)
+        else:
+            # Write the empty account at once: the dashboard shows the configured capital
+            # even while the market is closed and no cycle has produced a decision yet.
+            session.save_state(state)
+            bot.mark_started()
+        print(
+            f"Paper-Bot: {symbol} | {args.strategy} | Broker {args.broker} | Startkapital "
+            f"{session.initial_equity} | max. Verlust je Trade {session.risk_budget} | alle "
+            f"{settings.paper_interval_seconds} s | Ende mit Strg+C"
+        )
+        try:
+            bot.run(once=args.once)
+        except KeyboardInterrupt:
+            print("Bot beendet; Stand ist gespeichert.")
+    finally:
+        audit.close()
+
+
+def _resume(session: PaperSession, path: str) -> None:
+    try:
+        session.load_state_file(path)
+    except ValueError as exc:
+        raise ValueError(
+            f"{exc} Neu beginnen mit --fresh (die alte Session in {path} wird überschrieben)."
+        ) from exc
+
+
 def _paper(args) -> None:
+    _apply_paper_defaults(args)
     settings = get_settings().model_copy(update={"broker_adapter": args.broker})
     if args.feed == "polygon":  # legacy name of the Massive feed (Polygon.io was renamed)
         args.feed = "massive"
@@ -175,6 +253,13 @@ def _paper(args) -> None:
         snapshots = [snapshot]
     else:
         snapshots = _snapshots(args)
+    if args.state and status_path(args.state).is_file():
+        if not args.fresh:
+            raise ValueError(
+                f"{args.state} gehört dem Paper-Bot (`bot`). Für den Replay eine andere Datei mit "
+                "--state wählen oder die Bot-Session mit --fresh überschreiben."
+            )
+        status_path(args.state).unlink()
     broker = create_broker_adapter(args.broker, settings)
     if args.broker != "sandbox":
         # Preflight (read-only GET /v2/account): auth, blocks and options permission.
@@ -188,7 +273,7 @@ def _paper(args) -> None:
     audit = SQLiteAuditLog(args.audit)
     try:
         session = PaperSession(
-            create_strategy(args.strategy),
+            build_strategy(args.strategy, settings),
             **_run_args(args),
             fee_per_leg=_decimal_arg(args.fee_per_leg, "--fee-per-leg", minimum=Decimal("0")),
             slippage_bps=_decimal_arg(args.slippage_bps, "--slippage-bps", minimum=Decimal("0")),
@@ -198,7 +283,7 @@ def _paper(args) -> None:
         )
         if args.state and not args.fresh and Path(args.state).is_file():
             # Resume: snapshots already processed are skipped by the session.
-            session.load_state_file(args.state)
+            _resume(session, args.state)
         report = session.run(snapshots)
         if args.state:
             session.save_state(args.state)
@@ -228,6 +313,21 @@ def _print_decision_summary(report) -> None:
             "feed). This is the fail-closed design, not an error. See docs/ANLEITUNG.md.",
             file=sys.stderr,
         )
+
+
+def _print_market_access(adapter) -> None:
+    access = getattr(adapter, "market_access", None)
+    if access is None:
+        return
+    results = access()
+    opened = [market for market, state in results if state == "open"]
+    closed = [market for market, state in results if state == "plan"]
+    failed = [f"{market} ({state})" for market, state in results if state not in ("open", "plan")]
+    print(f"  Offene Märkte im Plan: {', '.join(opened) or 'keine'}")
+    if closed:
+        print(f"  Nicht im Plan: {', '.join(closed)}")
+    if failed:
+        print(f"  Nicht prüfbar: {', '.join(failed)}")
 
 
 def _doctor(args) -> None:
@@ -284,9 +384,22 @@ def _doctor(args) -> None:
             unusable.append(name)
             continue
         print(f"  Host {host}")
+        if name == "massive":
+            _print_market_access(adapter)
         probes = adapter.probe(symbol)  # type: ignore[attr-defined]
+        plan_limited = False
         for probe in probes:
-            print(f"  [{'OK' if probe.ok else 'FEHLER'}] {probe.name}: {probe.detail}")
+            if not probe.ok and name == "massive" and "403" in probe.detail:
+                plan_limited = True
+                print(f"  [Plan] {probe.name}: nicht im Plan (HTTP 403)")
+            else:
+                print(f"  [{'OK' if probe.ok else 'FEHLER'}] {probe.name}: {probe.detail}")
+        if plan_limited:
+            print(
+                f"  [Hinweis] {symbol}-Optionen brauchen die Märkte Stocks, Options und Indices "
+                "mit passendem Plan. Die Rotation nutzt die nächste Quelle; um Anfragen zu "
+                "sparen: OPTINSHANDEL_DATA_PROVIDER_ORDER=sugra,yahoo"
+            )
         if probes and all(probe.ok for probe in probes):
             usable.append(name)
         else:
@@ -328,6 +441,7 @@ def _doctor(args) -> None:
 
 
 def _tui(args) -> None:
+    _apply_paper_defaults(args)
     run_kwargs = _run_args(args)
     interval = _float_arg(args.interval, "--interval", minimum=0.001)
     snapshots = _snapshots(args)
@@ -340,7 +454,7 @@ def _tui(args) -> None:
         )
         raise SystemExit(1) from exc
     run_paper_tui(
-        create_strategy(args.strategy),
+        build_strategy(args.strategy, get_settings()),
         snapshots,
         **run_kwargs,
         autoplay_interval=interval,
@@ -415,10 +529,12 @@ def build_parser() -> argparse.ArgumentParser:
     paper = subparsers.add_parser(
         "paper", help="Run a resumable paper session (sandbox default, SQLite audit)"
     )
-    paper.add_argument("--strategy", choices=STRATEGY_NAMES, default="playbook3535")
+    paper.add_argument(
+        "--strategy", choices=STRATEGY_NAMES, help="Default: OPTINSHANDEL_PAPER_STRATEGY"
+    )
     paper.add_argument("--data", help="JSON snapshot file; default is the deterministic demo")
-    paper.add_argument("--initial-equity", default="1000000")
-    paper.add_argument("--risk-budget", default="20000")
+    paper.add_argument("--initial-equity", help="Default: OPTINSHANDEL_PAPER_INITIAL_EQUITY")
+    paper.add_argument("--risk-budget", help="Default: OPTINSHANDEL_PAPER_RISK_BUDGET")
     paper.add_argument("--base-quantity", default="1")
     paper.add_argument(
         "--broker",
@@ -452,13 +568,26 @@ def build_parser() -> argparse.ArgumentParser:
     paper.add_argument("--audit", default="var/audit/paper.sqlite3", help="SQLite audit-log path")
     paper.add_argument("--output", help="Optional JSON report path")
     paper.set_defaults(func=_paper)
+    bot = subparsers.add_parser("bot", help="Run the paper trading bot continuously")
+    bot.add_argument("--symbol", help="Default: OPTINSHANDEL_PAPER_SYMBOL")
+    bot.add_argument("--strategy", choices=STRATEGY_NAMES)
+    bot.add_argument("--broker", choices=("sandbox", "alpaca"), default="sandbox")
+    bot.add_argument("--initial-equity")
+    bot.add_argument("--risk-budget")
+    bot.add_argument("--base-quantity", default="1")
+    bot.add_argument("--interval", type=int, help="Seconds between cycles (min 60)")
+    bot.add_argument("--once", action="store_true", help="One cycle, then exit")
+    bot.add_argument("--fresh", action="store_true", help="Start over, ignore saved state")
+    bot.add_argument("--state", default=get_settings().paper_state_path)
+    bot.add_argument("--audit", default="var/audit/paper.sqlite3")
+    bot.set_defaults(func=_bot)
     tui = subparsers.add_parser(
         "tui", help="Interactive terminal UI for a paper session (requires textual)"
     )
-    tui.add_argument("--strategy", choices=STRATEGY_NAMES, default="playbook3535")
+    tui.add_argument("--strategy", choices=STRATEGY_NAMES)
     tui.add_argument("--data", help="JSON snapshot file; default is the deterministic demo")
-    tui.add_argument("--initial-equity", default="1000000")
-    tui.add_argument("--risk-budget", default="20000")
+    tui.add_argument("--initial-equity")
+    tui.add_argument("--risk-budget")
     tui.add_argument("--base-quantity", default="1")
     tui.add_argument("--interval", default="0.8", help="Autoplay seconds per snapshot")
     tui.set_defaults(func=_tui)

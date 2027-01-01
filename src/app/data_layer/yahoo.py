@@ -26,6 +26,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 
 from app.data_layer.base import SourceUnavailableError
+from app.data_layer.expirations import select_expirations
 from app.data_layer.massive import OCC_PATTERN, SYMBOL_PATTERN, EndpointProbe
 from app.data_layer.snapshot_builder import build_snapshot
 from app.schemas import EarningsEvent, MarketSnapshot, OptionQuote, OptionRight
@@ -55,6 +56,28 @@ def _quiet_yfinance() -> Iterator[None]:
         for category in (DeprecationWarning, FutureWarning):
             warnings.filterwarnings("ignore", category=category, module=r"yfinance(\.|$)")
         yield
+
+
+def yahoo_daily_closes(symbol: str) -> list[float]:
+    """Completed daily closes (oldest first) for the realised-volatility estimate."""
+    try:
+        import yfinance
+    except ImportError as exc:
+        raise SourceUnavailableError(
+            "yfinance fehlt für die Kurshistorie", reason="yahoo_not_installed"
+        ) from exc
+    try:
+        with _quiet_yfinance():
+            frame = yfinance.Ticker(symbol).history(period="3mo", interval="1d")
+    except Exception as exc:  # noqa: BLE001 - third-party transport errors vary
+        raise SourceUnavailableError(
+            "Yahoo-Kurshistorie nicht abrufbar", reason=f"yahoo_history_{type(exc).__name__}"
+        ) from exc
+    if frame is None or frame.empty:
+        return []
+    closes = frame["Close"].dropna()
+    today = datetime.now(UTC).date()
+    return [float(v) for stamp, v in closes.items() if stamp.date() < today]
 
 
 class YfinanceClient:
@@ -148,6 +171,8 @@ class YahooFinanceAdapter:
     ) -> None:
         self._client = client or YfinanceClient()
         self._clock = clock
+        self.target_dte: int | None = None
+        self.required_expirations: set[str] = set()
         self._expirations_limit = expirations_limit
         self._earnings = list(earnings_events or [])
         self.last_diagnostics: dict[str, Any] = {}
@@ -176,7 +201,13 @@ class YahooFinanceAdapter:
 
         vix_level, vix_ts, vix_reason = self._vix()
 
-        expirations = self._client.expirations(normalized)[: self._expirations_limit]
+        expirations = select_expirations(
+            self._client.expirations(normalized),
+            today=self._clock().date(),
+            limit=self._expirations_limit,
+            target_dte=self.target_dte,
+            required=self.required_expirations,
+        )
         if not expirations:
             raise SourceUnavailableError(
                 f"Yahoo lists no expirations for {normalized}", reason="yahoo_no_expirations"
