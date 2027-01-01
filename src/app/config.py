@@ -31,7 +31,12 @@ class Settings(BaseSettings):
     """Flat settings make .env and container configuration easy to audit."""
 
     model_config = SettingsConfigDict(
-        env_prefix="OPTINSHANDEL_", env_file=_env_files(), extra="ignore", case_sensitive=False
+        env_prefix="OPTINSHANDEL_",
+        env_file=_env_files(),
+        extra="ignore",
+        case_sensitive=False,
+        # "NAME=" means unset: it must not crash number parsing or shadow a legacy alias.
+        env_ignore_empty=True,
     )
 
     environment: str = "alpha"

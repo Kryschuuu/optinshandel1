@@ -31,7 +31,7 @@ make demo             # deterministischer Demo-Lauf
 
 Erwartung: `make test` endet mit `233 passed, 2 skipped` (die zwei übersprungenen Tests sind die Live-Smoke-Tests ohne Keys). Exit-Code 0.
 
-Falls du `make` in einem Unterordner des Repos aufrufst, findet das Makefile die `.venv` trotzdem (absoluter Pfad). Ohne `.venv` nimmt es die aktive virtuelle Umgebung oder `python3`.
+Falls du `make` in einem Unterordner des Repos aufrufst, findet das Makefile die `.venv` trotzdem (absoluter Pfad). Eine aktive virtuelle Umgebung hat Vorrang; sonst nimmt es die `.venv` im Repo, dann `python3`.
 
 ### Keys vorbereiten (nur für Abschnitt 3)
 
@@ -133,7 +133,7 @@ make doctor                           # zeigt jede Quelle einzeln und die Rotati
 
 Sugra-Schlüssel setzen (`SUGRA_API_KEY=` in `.env`). Yahoo braucht keinen Schlüssel, aber das Paket: `pip install -e .[yahoo]`.
 
-**Ehrliche Grenze:** Sugra-Endpunkte und -Felder sind noch nicht gegen eine echte Antwort geprüft. Wenn `make doctor` für Sugra Schemafehler (`sugra_schema_*`) zeigt, rotiert die Anwendung weiter zu Yahoo, schätzt aber keine Werte.
+**Ehrliche Grenze:** Die Sugra-Pfade entsprechen der Herstellerdoku, sind aber noch nicht gegen eine echte Antwort geprüft. Wenn `make doctor` für Sugra Schemafehler (`sugra_schema_*`) zeigt, rotiert die Anwendung weiter zu Yahoo, schätzt aber keine Werte.
 
 ### 3.2 Preflight: `make doctor`
 

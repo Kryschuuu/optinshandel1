@@ -352,6 +352,7 @@ class ExecutionEngine:
             return report
         try:
             result = self.broker.get_order(report.broker_order_id)
+            report.broker_order_id = result.order_id or report.broker_order_id
             report.status = result.status
             report.fills = result.fills
             report.error = result.error

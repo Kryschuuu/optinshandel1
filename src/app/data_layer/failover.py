@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from pydantic import ValidationError
+
 from app.data_layer.base import MarketDataAdapter, SourceUnavailableError
 from app.schemas import MarketSnapshot
 from app.utils import utc_now
@@ -87,6 +89,11 @@ class FailoverMarketDataAdapter:
                 continue
             try:
                 snapshot = adapter.get_snapshot(symbol, as_of)
+            except ValidationError:
+                # A ValueError subclass, but it means the *vendor* sent out-of-range data.
+                attempts.append(SourceAttempt(name, "failed", "invalid_vendor_data"))
+                self._cooldown_until[name] = now + timedelta(seconds=self._cooldown)
+                continue
             except ValueError:
                 raise  # caller error: the same request would fail everywhere
             except Exception as exc:  # noqa: BLE001 - every source problem rotates

@@ -16,14 +16,17 @@ Honest boundaries:
 
 from __future__ import annotations
 
+import sys
+import warnings
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 
 from app.data_layer.base import SourceUnavailableError
-from app.data_layer.massive import OCC_PATTERN, EndpointProbe
+from app.data_layer.massive import OCC_PATTERN, SYMBOL_PATTERN, EndpointProbe
 from app.data_layer.snapshot_builder import build_snapshot
 from app.schemas import EarningsEvent, MarketSnapshot, OptionQuote, OptionRight
 from app.utils import utc_now
@@ -45,6 +48,15 @@ class YahooClient(Protocol):
     ) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]: ...
 
 
+@contextmanager
+def _quiet_yfinance() -> Iterator[None]:
+    """Hide deprecation noise raised inside yfinance (pandas 3/4); our own stays visible."""
+    with warnings.catch_warnings():
+        for category in (DeprecationWarning, FutureWarning):
+            warnings.filterwarnings("ignore", category=category, module=r"yfinance(\.|$)")
+        yield
+
+
 class YfinanceClient:
     """Live client. Imported lazily so the base install does not need yfinance."""
 
@@ -52,19 +64,30 @@ class YfinanceClient:
         try:
             import yfinance  # noqa: F401
         except ImportError as exc:
+            # Name the interpreter: a second venv is the usual reason for this message.
             raise SourceUnavailableError(
-                "yfinance is not installed (pip install -e .[yahoo])", reason="yahoo_not_installed"
+                f'yfinance is not installed for {sys.executable} '
+                f'({sys.executable} -m pip install -e ".[yahoo]")',
+                reason="yahoo_not_installed",
             ) from exc
 
     def last_price(self, symbol: str) -> tuple[Decimal, datetime] | None:
         import yfinance
 
-        frame = yfinance.Ticker(symbol).history(period="5d", interval="1d")
+        with _quiet_yfinance():
+            ticker = yfinance.Ticker(symbol)
+            # Minute bars carry the time of the last trade; a daily bar is stamped at
+            # midnight, which makes every live quote look hours old.
+            frame = ticker.history(period="5d", interval="1m")
+            if frame is None or frame.empty:
+                frame = ticker.history(period="5d", interval="1d")
         if frame is None or frame.empty:
             return None
-        last = frame.iloc[-1]
-        close = Decimal(str(float(last["Close"])))
-        stamp = frame.index[-1].to_pydatetime()
+        closes = frame["Close"].dropna()
+        if closes.empty:
+            return None
+        close = Decimal(str(float(closes.iloc[-1])))
+        stamp = closes.index[-1].to_pydatetime()
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=UTC)
         return close, stamp.astimezone(UTC)
@@ -72,14 +95,16 @@ class YfinanceClient:
     def expirations(self, symbol: str) -> list[str]:
         import yfinance
 
-        return list(yfinance.Ticker(symbol).options or [])
+        with _quiet_yfinance():
+            return list(yfinance.Ticker(symbol).options or [])
 
     def chain(
         self, symbol: str, expiration: str
     ) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
         import yfinance
 
-        bundle = yfinance.Ticker(symbol).option_chain(expiration)
+        with _quiet_yfinance():
+            bundle = yfinance.Ticker(symbol).option_chain(expiration)
         calls = bundle.calls.to_dict(orient="records")
         puts = bundle.puts.to_dict(orient="records")
         return calls, puts
@@ -131,6 +156,8 @@ class YahooFinanceAdapter:
         if as_of.tzinfo is None:
             raise ValueError("as_of must be timezone-aware")
         normalized = symbol.strip().upper()
+        if not SYMBOL_PATTERN.match(normalized):
+            raise ValueError(f"Invalid underlying symbol: {symbol!r}")
         if self._clock() - as_of > LIVE_TOLERANCE:
             raise SourceUnavailableError(
                 "Yahoo Finance serves live data only; a historical as_of is not available",
@@ -193,6 +220,8 @@ class YahooFinanceAdapter:
             level = self._client.last_price("^VIX")
         except SourceUnavailableError as exc:
             return None, None, exc.reason
+        except Exception as exc:  # noqa: BLE001 - VIX is best effort
+            return None, None, f"yahoo_vix_{type(exc).__name__}"
         if level is None:
             return None, None, "yahoo_vix_no_price"
         value, stamp = level
@@ -267,6 +296,7 @@ class YahooFinanceAdapter:
             results.append(EndpointProbe("price", False, exc.reason))
         except Exception as exc:  # noqa: BLE001 - report vendor/network failures as one line
             results.append(EndpointProbe("price", False, type(exc).__name__))
+        expirations: list[str] = []
         try:
             expirations = self._client.expirations(normalized)
             results.append(
@@ -276,4 +306,30 @@ class YahooFinanceAdapter:
             )
         except Exception as exc:  # noqa: BLE001
             results.append(EndpointProbe("options expirations", False, type(exc).__name__))
+        if expirations:
+            try:
+                calls, puts = self._client.chain(normalized, expirations[0])
+                usable = 0
+                for row, right in [(r, OptionRight.CALL) for r in calls] + [
+                    (r, OptionRight.PUT) for r in puts
+                ]:
+                    try:
+                        self._map_row(row, normalized, right, Decimal("1"), self._clock())
+                        usable += 1
+                    except ValueError:
+                        pass
+                detail = f"{usable}/{len(calls) + len(puts)} Kontrakte mit bid/ask ({expirations[0]})"
+                if not usable:
+                    detail += " - Markt geschlossen?"
+                results.append(EndpointProbe("options chain", usable > 0, detail))
+            except Exception as exc:  # noqa: BLE001
+                results.append(EndpointProbe("options chain", False, type(exc).__name__))
+        level, _stamp, reason = self._vix()
+        results.append(
+            EndpointProbe(
+                "volatility index (VIX)",
+                level is not None,
+                f"VIX {level}" if level is not None else str(reason),
+            )
+        )
         return results

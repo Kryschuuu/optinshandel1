@@ -362,7 +362,7 @@ class BacktestEngine:
                 "risk_blocks": risk_blocks,
                 "missing_exit_quotes": missing_exit_quotes,
                 "tail_definition": "POSITIVE_MAGNITUDE_OF_5TH_PERCENTILE_NET_PNL",
-                "recovery_definition": "LONGEST_NON_RECOVERED_DRAWDDOWN_BAR_COUNT",
+                "recovery_definition": "LONGEST_NON_RECOVERED_DRAWDOWN_BAR_COUNT",
                 "cost_model": "ADVERSE_BPS_ON_ENTRY_AND_EXIT_PLUS_FEE_PER_LEG",
             },
         )

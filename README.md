@@ -1,6 +1,6 @@
 # Optinshandel1 — Alpha Options Research & Execution
 
-**Version:** `0.1.0-alpha.6`
+**Version:** `0.1.0-alpha.7`
 
 **Status:** Alpha / Research & Sandbox
 
@@ -250,7 +250,7 @@ Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-/Marg
 
 ## 8. Adapter und Credentials
 
-Alpha-Stand (`0.1.0-alpha.6`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
+Alpha-Stand (`0.1.0-alpha.7`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
 
 | Kategorie | Name | Aktivierung | Keys (nur Umgebung) |
 |---|---|---|---|
@@ -323,4 +323,4 @@ Weitere Dokumente:
 
 ## 11. Version und Lizenz
 
-Alpha `0.1.0-alpha.6` (Paper-Trading-Stufe: Datenquellen-Rotation `--feed auto` (Massive → Sugra → Yahoo Finance), Massive-Datenfeed (früher Polygon.io), Alpaca-Paper-Broker, Kosten-/Margin-Modell, Paper-Dashboard, `doctor`-Preflight je Quelle). Vorheriger Stand `0.1.0-alpha.5`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.
+Alpha `0.1.0-alpha.7` (Paper-Trading-Stufe: Datenquellen-Rotation `--feed auto` (Massive → Sugra → Yahoo Finance), Massive-Datenfeed (früher Polygon.io), Alpaca-Paper-Broker, Kosten-/Margin-Modell, Paper-Dashboard, `doctor`-Preflight je Quelle). Vorheriger Stand `0.1.0-alpha.6`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.

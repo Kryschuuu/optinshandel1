@@ -1,20 +1,20 @@
 .PHONY: install test lint demo backtest shadow serve paper paper-costs tui doctor \
 	smoke-live smoke-massive smoke-polygon smoke-alpaca-paper
 
-# Interpreter resolution: repo-local .venv first (absolute path, so `make` works from any
-# sub-directory of the checkout), then the active virtualenv, then python3.
+# Interpreter resolution: the active virtualenv first (so `make` and `python -m app`
+# use the same packages), then the repo-local .venv, then python3.
 ROOT := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
-ifneq ($(wildcard $(ROOT).venv/bin/python),)
-PY := $(ROOT).venv/bin/python
-else ifdef VIRTUAL_ENV
+ifdef VIRTUAL_ENV
 PY := $(VIRTUAL_ENV)/bin/python
+else ifneq ($(wildcard $(ROOT).venv/bin/python),)
+PY := $(ROOT).venv/bin/python
 else
 PY := python3
 endif
 
 install:
 	python3 -m venv .venv
-	.venv/bin/pip install -e '.[dev]'
+	.venv/bin/pip install -e '.[dev,yahoo]'
 
 # Offline by design: no network, no keys required (CI-safe).
 test:

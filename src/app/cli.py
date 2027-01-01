@@ -242,6 +242,7 @@ def _doctor(args) -> None:
     order = [n.strip().lower() for n in settings.data_provider_order.split(",") if n.strip()]
     failures = 0
     usable: list[str] = []
+    unusable: list[str] = []
     print(f"Marktdaten-Rotation: {' -> '.join(order)}")
     for name in order:
         if name == "massive":
@@ -256,9 +257,13 @@ def _doctor(args) -> None:
             key_ok = bool(settings.sugra_api_key_value())
             missing = "kein Key: SUGRA_API_KEY in .env setzen (kostenloser Key: app.sugra.ai)."
             host = settings.sugra_base_url
-        else:
+        elif name == "yahoo":
             title = "Yahoo Finance (ohne Key, verzögert)"
             key_ok, missing, host = True, "", "yfinance"
+        else:
+            print(f"{name}:\n  [FEHLER] unbekannte Quelle in OPTINSHANDEL_DATA_PROVIDER_ORDER")
+            failures += 1
+            continue
         print(f"{title}:")
         if not key_ok:
             print(f"  [übersprungen] {missing}")
@@ -276,7 +281,7 @@ def _doctor(args) -> None:
                 adapter = YahooFinanceAdapter()
         except (SourceUnavailableError, ValueError) as exc:
             print(f"  [FEHLER] {exc}")
-            failures += 1
+            unusable.append(name)
             continue
         print(f"  Host {host}")
         probes = adapter.probe(symbol)  # type: ignore[attr-defined]
@@ -284,6 +289,8 @@ def _doctor(args) -> None:
             print(f"  [{'OK' if probe.ok else 'FEHLER'}] {probe.name}: {probe.detail}")
         if probes and all(probe.ok for probe in probes):
             usable.append(name)
+        else:
+            unusable.append(name)
     if usable:
         print(f"Rotation: erste vollständig nutzbare Quelle für {symbol}: {usable[0]}")
     else:
@@ -310,7 +317,12 @@ def _doctor(args) -> None:
         ) as exc:
             print(f"  [FEHLER] {exc}")
             failures += 1
-    print("Ergebnis: alles OK" if failures == 0 else f"Ergebnis: {failures} Problem(e) gefunden")
+    if failures:
+        print(f"Ergebnis: {failures} Problem(e) gefunden")
+    elif unusable:
+        print(f"Ergebnis: lauffähig, aber nicht nutzbar: {', '.join(unusable)} (Gründe oben)")
+    else:
+        print("Ergebnis: alles OK")
     if failures:
         raise SystemExit(1)
 

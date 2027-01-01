@@ -1,4 +1,4 @@
-"""Massive REST market-data adapter (früher Massive.io) (point-in-time, injectable transport).
+"""Massive REST market-data adapter (früher Polygon.io) (point-in-time, injectable transport).
 
 Selected as the single alpha data vendor because its v3 options-chain snapshot
 (``/v3/snapshot/options``) delivers bid/ask, Greeks, IV, volume and open interest in one paginated endpoint,
@@ -146,7 +146,10 @@ def _parse_occ(symbol: str) -> tuple[str, date, Decimal, OptionRight]:
     if match is None:
         raise MassiveDataError(f"Unsupported OCC option symbol: {symbol!r}")
     underlying, yy_mm_dd, right_code, strike_digits = match.groups()
-    expiration = date(2000 + int(yy_mm_dd[:2]), int(yy_mm_dd[2:4]), int(yy_mm_dd[4:6]))
+    try:
+        expiration = date(2000 + int(yy_mm_dd[:2]), int(yy_mm_dd[2:4]), int(yy_mm_dd[4:6]))
+    except ValueError as exc:
+        raise MassiveDataError(f"Invalid expiry in OCC option symbol: {symbol!r}") from exc
     strike = Decimal(strike_digits) / Decimal("1000")
     right = OptionRight.CALL if right_code == "C" else OptionRight.PUT
     return underlying, expiration, strike, right
@@ -174,6 +177,8 @@ _SAFE_STATUS = re.compile(r"^[A-Z][A-Z_]{2,40}$")
 def _endpoint_label(path: str) -> str:
     return path.split("?", 1)[0]
 
+LIVE_REQUEST_WINDOW = timedelta(seconds=30)  # as_of this recent means "now"
+LIVE_FETCH_TOLERANCE = timedelta(minutes=2)  # upper bound for one paged fetch
 
 # Massive grants entitlements per product (Stocks, Options, Indices), not per account.
 # Each endpoint belongs to exactly one product; the tiers below are the minimum that
@@ -387,7 +392,7 @@ class MassiveMarketDataAdapter:
             # get_snapshot() treats a 404 as ticker-not-found, so it must not leak from here.
             if exc.status_code == 404:
                 return None, None, "vix_not_found"
-            raise
+            return None, None, "vix_request_failed"
         if payload.get("status") not in {None, "OK"}:
             return None, None, "vix_status"
         results = payload.get("results")
@@ -612,6 +617,9 @@ class MassiveMarketDataAdapter:
         if not SYMBOL_PATTERN.match(normalized):
             raise ValueError(f"Invalid underlying symbol: {symbol!r}")
 
+        # "Now" requests: data stamped while we are fetching is not lookahead.
+        if timedelta(0) <= self._clock() - as_of <= LIVE_REQUEST_WINDOW:
+            as_of = as_of + LIVE_FETCH_TOLERANCE
         try:
             underlying = self._underlying(normalized, as_of)
             if underlying is None:
