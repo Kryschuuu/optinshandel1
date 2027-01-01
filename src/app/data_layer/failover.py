@@ -79,6 +79,13 @@ class FailoverMarketDataAdapter:
     def order(self) -> list[str]:
         return [name for name, _ in self._providers]
 
+    def configure_chain(self, *, target_dte: int | None, required: set[str]) -> None:
+        """Pass the expiry selection on to every source that supports it."""
+        for _name, provider in self._providers:
+            if hasattr(provider, "target_dte"):
+                provider.target_dte = target_dte
+                provider.required_expirations = set(required)
+
     def get_snapshot(self, symbol: str, as_of: datetime) -> MarketSnapshot | None:
         attempts: list[SourceAttempt] = []
         now = self._clock()

@@ -2,6 +2,27 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.8] - 2027-01-01
+
+### Added
+
+- `bot` (`make bot`, `make bot-fresh`): fortlaufender Paper-Handel mit Live-Daten.
+- Strategie `putspread` (begrenzter Verlust, für kleine Konten).
+- Einstellungen `OPTINSHANDEL_PAPER_*` für Startkapital, Symbol, Intervall u. a.
+- Delta und IV/HV werden für den Bot berechnet; Tail-Risk gibt der Betreiber vor.
+- Dashboard: Bot-Status, USD, Hinweis bei abweichendem Startkapital. Kill-Switch stoppt den Bot.
+- `doctor` zeigt die im Massive-Plan offenen Märkte (Crypto, Currencies, Stocks, Indices).
+
+### Changed
+
+- Paper-Standard: 10000 USD Startkapital, Strategie `putspread` (`paper`, `tui`, Make-Targets). Alte Sessions mit anderem Kapital: `--fresh`.
+- Beispieldaten und Demo enthalten einen zweiten Put für den Spread.
+
+### Fixed
+
+- Dashboard: Drawdown wurde um Faktor 100 zu klein angezeigt; Akzentfarben der P&L-Karten.
+- Paper: verfallene Positionen werden abgerechnet; Spread-Exits scheitern nicht am Kapitaleinsatz.
+
 ## [0.1.0-alpha.7] - 2027-01-01
 
 ### Fixed
@@ -24,7 +45,7 @@ Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/)
 
 ### Known limits
 
-- Sugra ist nicht gegen die Live-API verifiziert.
+- Sugra war zum Zeitpunkt des Releases nicht gegen die Live-API verifiziert.
 - `amp122` (5 Legs) ist mit Alpaca (max. 4 Legs) nicht handelbar.
 
 ## [0.1.0-alpha.6] - 2026-12-30

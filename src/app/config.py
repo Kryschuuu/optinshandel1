@@ -104,6 +104,24 @@ class Settings(BaseSettings):
 
     # Read-only dashboard source for the persisted paper session state.
     paper_state_path: str = "var/paper_state.json"
+    # Written by the dashboard kill switch and obeyed by `python -m app bot`.
+    kill_switch_path: str = "var/kill_switch.json"
+
+    # Paper mode: capital and bot behaviour (OPTINSHANDEL_PAPER_*).
+    paper_initial_equity: Decimal = Field(default=Decimal("10000"), gt=0)
+    # Maximum loss per new trade; unset = equity * risk_max_risk_per_trade_pct.
+    paper_risk_budget: Decimal | None = Field(default=None, gt=0)
+    paper_strategy: str = "putspread"
+    paper_symbol: str = "SPY"
+    paper_interval_seconds: int = Field(default=900, ge=60)
+    paper_target_dte: int = Field(default=35, ge=1, le=365)
+    paper_spread_width: Decimal = Field(default=Decimal("5"), gt=0)
+    # Operator judgement 0..1. No feed delivers it; without it the bot does not trade.
+    paper_tail_risk_score: Decimal | None = Field(default=None, ge=0, le=1)
+    # Replaces the derived ATM-IV / 20-day-HV ratio when set.
+    paper_iv_hv_ratio: Decimal | None = Field(default=None, gt=0)
+    paper_risk_free_rate: Decimal = Field(default=Decimal("0.04"), ge=0, le=Decimal("0.25"))
+    paper_max_data_age_seconds: int = Field(default=1800, ge=60)
 
     live_approved: bool = False
     live_approval_reference: str | None = None
@@ -127,6 +145,9 @@ class Settings(BaseSettings):
     risk_max_regime_age_seconds: int = Field(default=900, ge=0)
     risk_kelly_fraction: Decimal = Field(default=Decimal("0.25"), gt=0, le=Decimal("1"))
     risk_max_kelly_fraction: Decimal = Field(default=Decimal("1"), gt=0, le=Decimal("1"))
+
+    def paper_risk_budget_value(self, equity: Decimal) -> Decimal:
+        return self.paper_risk_budget or equity * self.risk_max_risk_per_trade_pct
 
     def massive_api_key_value(self) -> str | None:
         return self.massive_api_key.get_secret_value() if self.massive_api_key else None

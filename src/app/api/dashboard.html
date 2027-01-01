@@ -429,6 +429,7 @@
             <h2 id="h-overview">Übersicht</h2>
             <span class="section-sub" id="session-meta">Session wird geladen …</span>
           </div>
+          <p class="notice" id="bot-status" role="status"></p>
           <div id="kpi-grid" class="kpi-grid"></div>
           <p class="notice">
             Deterministische Options-Recherche, Risk-Gate und Paper-Execution. Keine Renditegarantie,
@@ -594,8 +595,13 @@
       const n = Number(value);
       if (!Number.isFinite(n)) return '—';
       const sign = n < 0 ? '−' : (signed && n > 0 ? '+' : '');
-      return `${sign}${num(Math.abs(n))}`;
+      return `${sign}${num(Math.abs(n))} USD`;
     };
+
+    // The API delivers drawdown as a fraction (0.03 = 3 %).
+    const percent = (fraction) => `${num(Number(fraction) * 100)} %`;
+
+    const toneColor = (value) => ({ pos: 'var(--ok)', neg: 'var(--danger)', neutral: 'var(--muted)' }[tone(value)]);
 
     const tone = (value) => {
       const n = Number(value);
@@ -665,10 +671,10 @@
       grid.replaceChildren();
       const cards = session ? [
         { label: 'Equity', value: money(session.equity), sub: `Start ${money(session.initial_equity)}`, accent: 'var(--accent)' },
-        { label: 'Realisiert P&L', value: money(session.realized_pnl, true), sub: `${session.trade_count ?? 0} Trades`, accent: tone(session.realized_pnl), cls: tone(session.realized_pnl) },
-        { label: 'Unrealisiert P&L', value: money(session.unrealized_pnl, true), sub: session.open_position ? 'Position offen' : 'keine offene Position', accent: tone(session.unrealized_pnl), cls: tone(session.unrealized_pnl) },
+        { label: 'Realisiert P&L', value: money(session.realized_pnl, true), sub: `${session.trade_count ?? 0} Trades`, accent: toneColor(session.realized_pnl), cls: tone(session.realized_pnl) },
+        { label: 'Unrealisiert P&L', value: money(session.unrealized_pnl, true), sub: session.open_position ? 'Position offen' : 'keine offene Position', accent: toneColor(session.unrealized_pnl), cls: tone(session.unrealized_pnl) },
         { label: 'Cash', value: money(session.cash), sub: `Margin (Alpha) ${money(session.margin_used)}`, accent: 'var(--blue)' },
-        { label: 'Max. Drawdown', value: `${num(session.max_drawdown_pct)} %`, sub: `Peak ${money(session.peak_equity)}`, accent: 'var(--warn)' },
+        { label: 'Max. Drawdown', value: percent(session.max_drawdown_pct), sub: `Peak ${money(session.peak_equity)}`, accent: 'var(--warn)' },
         { label: 'Snapshots', value: num(session.snapshots_processed, 0), sub: `${session.strategy || '—'} · ${session.broker_kind || '—'}`, accent: 'var(--muted)' },
       ] : [
         { label: 'Equity', value: '—', sub: 'keine Session', accent: 'var(--dim)' },
@@ -688,7 +694,28 @@
       }
       $('session-meta').textContent = session
         ? `${session.strategy} · ${session.broker_kind} · ${session.snapshots_processed} Snapshots · ${session.trade_count ?? 0} Trades`
-        : 'Keine Paper-Session-State-Datei vorhanden';
+        : 'Noch keine Paper-Session';
+      renderBot(session);
+    }
+
+    function renderBot() {
+      const data = state.session || {};
+      const bot = data.bot;
+      const lines = [];
+      if (bot) {
+        const age = (Date.now() - new Date(bot.updated_at).getTime()) / 1000;
+        const alive = age < 2 * Number(bot.interval_seconds) + 60;
+        lines.push(`Bot ${alive ? 'aktiv' : 'inaktiv'} · ${bot.symbol} · ${bot.source || '—'} · ${time(bot.updated_at)}: ${bot.message}`);
+      } else {
+        lines.push('Bot läuft nicht. Start: make bot');
+      }
+      const configured = data.configured_initial_equity;
+      if (data.status === 'ok' && configured && Number(configured) !== Number(data.initial_equity)) {
+        lines.push(`Diese Session begann mit ${money(data.initial_equity)}, konfiguriert sind ${money(configured)}. Neu beginnen mit: make bot-fresh`);
+      } else if (data.status === 'no_session' && configured) {
+        lines.push(`Konfiguriertes Startkapital: ${money(configured)}`);
+      }
+      $('bot-status').textContent = lines.join('  |  ');
     }
 
     const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -773,7 +800,7 @@
         tooltip.appendChild(node('strong', money(c.value)));
         tooltip.appendChild(node('span', ` · ${time(c.point.timestamp)}`, 'muted'));
         if (c.point.drawdown_pct !== undefined) {
-          tooltip.appendChild(node('div', `Drawdown ${num(c.point.drawdown_pct)} %`, 'small muted'));
+          tooltip.appendChild(node('div', `Drawdown ${percent(c.point.drawdown_pct)}`, 'small muted'));
         }
         tooltip.style.left = `${(c.x / W) * 100}%`;
         tooltip.style.top = `${(c.y / H) * 100}%`;

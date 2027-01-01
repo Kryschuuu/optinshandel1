@@ -72,6 +72,7 @@ from app.schemas import (
     Fill,
     MarketSnapshot,
     OptionQuote,
+    OptionRight,
     OrderAction,
     OrderLeg,
     StrategyContext,
@@ -506,7 +507,10 @@ class PaperSession:
         event = PaperSessionEvent(timestamp=snapshot.as_of, action="hold")
 
         # 1) Mark-to-market, working GTC exit reconciliation/reprice, then exit check.
-        if self._position is not None:
+        expired = self._expired_event(snapshot)
+        if expired is not None:
+            event = expired
+        elif self._position is not None:
             close = _close_valuation(
                 self._position, quotes, self.fee_per_leg, self.slippage_bps
             )
@@ -553,6 +557,59 @@ class PaperSession:
         self._processed_keys.add(key)
         self._equity_curve.append(
             EquityPoint(timestamp=snapshot.as_of, equity=equity_now, drawdown_pct=drawdown)
+        )
+        return event
+
+    def _expired_event(self, snapshot: MarketSnapshot) -> PaperSessionEvent | None:
+        """Settle a position whose options have expired (quotes no longer exist)."""
+        position = self._position
+        if position is None:
+            return None
+        legs = position.intent.legs
+        if max(leg.expiration for leg in legs) >= snapshot.as_of.date():
+            return None
+        event = PaperSessionEvent(
+            timestamp=snapshot.as_of,
+            action="hold",
+            strategy_reason="POSITION_EXPIRED",
+            intent_id=position.intent.intent_id,
+        )
+        spot = next(
+            (
+                q.underlying_price
+                for q in snapshot.quotes
+                if q.underlying_symbol == legs[0].underlying_symbol and q.underlying_price
+            ),
+            None,
+        )
+        if self.broker_kind != "sandbox_in_memory" or spot is None:
+            event.detail = (
+                "Options expired. Check assignment/exercise at the broker, then restart "
+                "with --fresh."
+            )
+            return event
+        value = Decimal("0")
+        for leg in legs:
+            strike_gap = (
+                leg.strike - spot if leg.right == OptionRight.PUT else spot - leg.strike
+            )
+            intrinsic = max(strike_gap, Decimal("0")) * leg.quantity * leg.multiplier
+            value += intrinsic if leg.action == OrderAction.BUY else -intrinsic
+        report = ExecutionReport(
+            report_id=f"paper-expiry-{position.intent.intent_id}",
+            intent_id=position.intent.intent_id,
+            idempotency_key=f"paper-expiry-{position.intent.intent_id}",
+            mode=ExecutionMode.PAPER,
+            status=ExecutionStatus.FILLED,
+            created_at=snapshot.as_of,
+            updated_at=snapshot.as_of,
+        )
+        valuation = _CostedCashFlow(value, True, Decimal("0"), Decimal("0"))
+        self._book_exit(position, snapshot.as_of, valuation, report, position.intent)
+        event.action = "exit"
+        event.detail = (
+            f"Expired: settled at intrinsic value {value} using the underlying price {spot} "
+            "of this snapshot (paper approximation)."
         )
         return event
 
@@ -916,11 +973,10 @@ class PaperSession:
                 )
             )
         exit_cf = _cash_flow(legs)
-        # Capital committed to close = gross debit legs (buys), at least a tick.
-        gross_debit = sum(
-            (leg.notional for leg in legs if leg.action == OrderAction.BUY), Decimal("0")
-        )
-        committed = max(gross_debit, abs(exit_cf), Decimal("0.01"))
+        # Capital committed to close = the net debit, at least a tick.  Counting the
+        # bought-back leg without the sold one would let the per-trade risk limit
+        # block the exit of a spread.
+        committed = max(-exit_cf, Decimal("0.01"))
         digest = sha256_text(
             canonical_json(
                 {

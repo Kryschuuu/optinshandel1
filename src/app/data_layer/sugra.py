@@ -30,6 +30,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from app.data_layer.base import SourceUnavailableError
+from app.data_layer.expirations import select_expirations
 from app.data_layer.massive import OCC_PATTERN, SYMBOL_PATTERN, EndpointProbe
 from app.data_layer.snapshot_builder import build_snapshot
 from app.schemas import EarningsEvent, MarketSnapshot, OptionQuote, OptionRight
@@ -137,6 +138,8 @@ class SugraMarketDataAdapter:
         self._max_retries = max_retries
         self._backoff = backoff_seconds
         self._sleep = sleep or time.sleep
+        self.target_dte: int | None = None
+        self.required_expirations: set[str] = set()
         self._clock = clock
         self._earnings = list(earnings_events or [])
         self.last_diagnostics: dict[str, Any] = {}
@@ -248,7 +251,13 @@ class SugraMarketDataAdapter:
 
         quotes: list[OptionQuote] = []
         issues: Counter[str] = Counter()
-        for expiration in self._expirations(normalized)[:MAX_EXPIRATIONS]:
+        for expiration in select_expirations(
+            self._expirations(normalized),
+            today=self._clock().date(),
+            limit=MAX_EXPIRATIONS,
+            target_dte=self.target_dte,
+            required=self.required_expirations,
+        ):
             for row, right in self._chain(normalized, expiration):
                 try:
                     quotes.append(self._map_row(row, normalized, right, price, underlying_ts))

@@ -46,6 +46,23 @@ def make_demo_snapshots() -> list[MarketSnapshot]:
                 source="demo",
             )
         ]
+        # Long leg of the put spread (playbook3535 still picks the 35-delta put above).
+        long_bid, long_ask = (
+            (Decimal("0.75"), Decimal("0.80")),
+            (Decimal("0.55"), Decimal("0.58")),
+            (Decimal("0.40"), Decimal("0.43")),
+        )[index]
+        quotes.append(
+            quotes[0].model_copy(
+                update={
+                    "option_symbol": "ABC_20260220_P95",
+                    "strike": Decimal("95"),
+                    "bid": long_bid,
+                    "ask": long_ask,
+                    "delta": Decimal("-0.20"),
+                }
+            )
+        )
         for delta, strike in ((Decimal("0.35"), 100), (Decimal("0.20"), 90), (Decimal("0.30"), 95), (Decimal("0.40"), 105), (Decimal("0.50"), 110)):
             quotes.append(
                 OptionQuote(

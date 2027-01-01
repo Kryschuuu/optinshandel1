@@ -153,7 +153,7 @@ _VENDOR_ENV_NAMES = (
 
 
 @pytest.fixture(autouse=True)
-def _hermetic_settings(monkeypatch):
+def _hermetic_settings(monkeypatch, tmp_path):
     """Tests must not read a developer's real .env or inherit vendor keys from the shell.
 
     Tests that need a .env read it explicitly via ``Settings(_env_file=path)``.
@@ -166,3 +166,9 @@ def _hermetic_settings(monkeypatch):
     # Only Massive by default: the fallback sources (Sugra, Yahoo) are reached only by tests
     # that set the order explicitly, so no test contacts Yahoo or Sugra by accident.
     monkeypatch.setenv("OPTINSHANDEL_DATA_PROVIDER_ORDER", "massive")
+    # The older paper tests use the large demo account and the cash-secured strategy.
+    monkeypatch.setenv("OPTINSHANDEL_PAPER_INITIAL_EQUITY", "1000000")
+    monkeypatch.setenv("OPTINSHANDEL_PAPER_RISK_BUDGET", "20000")
+    monkeypatch.setenv("OPTINSHANDEL_PAPER_STRATEGY", "playbook3535")
+    # The dashboard kill switch must not leak between tests through the shared file.
+    monkeypatch.setenv("OPTINSHANDEL_KILL_SWITCH_PATH", str(tmp_path / "kill_switch.json"))

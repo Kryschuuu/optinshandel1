@@ -1,6 +1,6 @@
 # Optinshandel1 — Alpha Options Research & Execution
 
-**Version:** `0.1.0-alpha.7`
+**Version:** `0.1.0-alpha.8`
 
 **Status:** Alpha / Research & Sandbox
 
@@ -110,6 +110,16 @@ python -m app tui --strategy playbook3535 --data examples/my_snapshots.json
 ```
 
 **Grenzen der Alpha-Version:** Der Standardlauf nutzt Mock-/Demo-/Dateidaten und den flüchtigen Sandbox-Broker (Fills idealisiert zum Limit; Kosten werden dort über `--fee-per-leg`/`--slippage-bps` modelliert). Echte Daten (`--feed massive`) und echte Paper-Orders (`--broker alpaca`) sind **opt-in** und erfordern Keys. `margin_used` ist eine Alpha-Näherung (Summe `max_loss` offener Positionen), kein SPAN-/Portfolio-Margin. Ein API-Endpunkt `POST /api/v1/execution/paper` existiert, antwortet aber nur dann mit Fills, wenn der Server mit `EXECUTION_MODE=PAPER` gestartet wurde (fail-closed, sonst `MODE_NOT_ENABLED_IN_CONFIG`).
+
+### Paper-Bot
+
+```bash
+# .env: OPTINSHANDEL_PAPER_TAIL_RISK_SCORE=0.30 (Pflicht, eigene Einschätzung)
+make bot-fresh   # neue Session, Startkapital OPTINSHANDEL_PAPER_INITIAL_EQUITY (Standard 10000 USD)
+make bot         # Session fortsetzen
+```
+
+Details, Strategie `putspread` und Grenzen: `docs/ANLEITUNG.md`.
 
 ## 3. API und Dashboard
 
@@ -250,7 +260,7 @@ Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-/Marg
 
 ## 8. Adapter und Credentials
 
-Alpha-Stand (`0.1.0-alpha.7`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
+Alpha-Stand (`0.1.0-alpha.8`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
 
 | Kategorie | Name | Aktivierung | Keys (nur Umgebung) |
 |---|---|---|---|
@@ -323,4 +333,4 @@ Weitere Dokumente:
 
 ## 11. Version und Lizenz
 
-Alpha `0.1.0-alpha.7` (Paper-Trading-Stufe: Datenquellen-Rotation `--feed auto` (Massive → Sugra → Yahoo Finance), Massive-Datenfeed (früher Polygon.io), Alpaca-Paper-Broker, Kosten-/Margin-Modell, Paper-Dashboard, `doctor`-Preflight je Quelle). Vorheriger Stand `0.1.0-alpha.6`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.
+Alpha `0.1.0-alpha.8` (Paper-Trading-Stufe: Datenquellen-Rotation `--feed auto` (Massive → Sugra → Yahoo Finance), Massive-Datenfeed (früher Polygon.io), Alpaca-Paper-Broker, Kosten-/Margin-Modell, Paper-Dashboard, `doctor`-Preflight je Quelle). Vorheriger Stand `0.1.0-alpha.6`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.

@@ -106,6 +106,23 @@
           "underlying_price": "100",
           "underlying_symbol": "ABC",
           "volume": 100
+        },
+        {
+          "as_of": "2026-01-15T12:00:00Z",
+          "ask": "0.80",
+          "bid": "0.76",
+          "delta": "-0.20",
+          "expiration": "2026-08-21",
+          "iv": "0.30",
+          "metadata": {},
+          "open_interest": 200,
+          "option_symbol": "ABC_20260821_P95",
+          "right": "PUT",
+          "source": "example",
+          "strike": "95",
+          "underlying_price": "100",
+          "underlying_symbol": "ABC",
+          "volume": 100
         }
       ],
       "regime": {
@@ -231,6 +248,23 @@
           "right": "CALL",
           "source": "example",
           "strike": "110",
+          "underlying_price": "100",
+          "underlying_symbol": "ABC",
+          "volume": 100
+        },
+        {
+          "as_of": "2026-02-12T12:00:00Z",
+          "ask": "0.90",
+          "bid": "0.86",
+          "delta": "-0.20",
+          "expiration": "2026-08-21",
+          "iv": "0.30",
+          "metadata": {},
+          "open_interest": 200,
+          "option_symbol": "ABC_20260821_P95",
+          "right": "PUT",
+          "source": "example",
+          "strike": "95",
           "underlying_price": "100",
           "underlying_symbol": "ABC",
           "volume": 100
@@ -362,6 +396,23 @@
           "underlying_price": "100",
           "underlying_symbol": "ABC",
           "volume": 100
+        },
+        {
+          "as_of": "2026-03-12T12:00:00Z",
+          "ask": "0.78",
+          "bid": "0.74",
+          "delta": "-0.20",
+          "expiration": "2026-08-21",
+          "iv": "0.30",
+          "metadata": {},
+          "open_interest": 200,
+          "option_symbol": "ABC_20260821_P95",
+          "right": "PUT",
+          "source": "example",
+          "strike": "95",
+          "underlying_price": "100",
+          "underlying_symbol": "ABC",
+          "volume": 100
         }
       ],
       "regime": {
@@ -487,6 +538,23 @@
           "right": "CALL",
           "source": "example",
           "strike": "110",
+          "underlying_price": "100",
+          "underlying_symbol": "ABC",
+          "volume": 100
+        },
+        {
+          "as_of": "2026-04-09T12:00:00Z",
+          "ask": "0.68",
+          "bid": "0.64",
+          "delta": "-0.20",
+          "expiration": "2026-08-21",
+          "iv": "0.30",
+          "metadata": {},
+          "open_interest": 200,
+          "option_symbol": "ABC_20260821_P95",
+          "right": "PUT",
+          "source": "example",
+          "strike": "95",
           "underlying_price": "100",
           "underlying_symbol": "ABC",
           "volume": 100
@@ -618,6 +686,23 @@
           "underlying_price": "100",
           "underlying_symbol": "ABC",
           "volume": 100
+        },
+        {
+          "as_of": "2026-05-07T12:00:00Z",
+          "ask": "0.60",
+          "bid": "0.56",
+          "delta": "-0.20",
+          "expiration": "2026-08-21",
+          "iv": "0.30",
+          "metadata": {},
+          "open_interest": 200,
+          "option_symbol": "ABC_20260821_P95",
+          "right": "PUT",
+          "source": "example",
+          "strike": "95",
+          "underlying_price": "100",
+          "underlying_symbol": "ABC",
+          "volume": 100
         }
       ],
       "regime": {
@@ -743,6 +828,23 @@
           "right": "CALL",
           "source": "example",
           "strike": "110",
+          "underlying_price": "100",
+          "underlying_symbol": "ABC",
+          "volume": 100
+        },
+        {
+          "as_of": "2026-06-04T12:00:00Z",
+          "ask": "0.53",
+          "bid": "0.50",
+          "delta": "-0.20",
+          "expiration": "2026-08-21",
+          "iv": "0.30",
+          "metadata": {},
+          "open_interest": 200,
+          "option_symbol": "ABC_20260821_P95",
+          "right": "PUT",
+          "source": "example",
+          "strike": "95",
           "underlying_price": "100",
           "underlying_symbol": "ABC",
           "volume": 100
@@ -874,6 +976,23 @@
           "underlying_price": "100",
           "underlying_symbol": "ABC",
           "volume": 100
+        },
+        {
+          "as_of": "2026-07-02T12:00:00Z",
+          "ask": "0.32",
+          "bid": "0.30",
+          "delta": "-0.20",
+          "expiration": "2026-08-21",
+          "iv": "0.30",
+          "metadata": {},
+          "open_interest": 200,
+          "option_symbol": "ABC_20260821_P95",
+          "right": "PUT",
+          "source": "example",
+          "strike": "95",
+          "underlying_price": "100",
+          "underlying_symbol": "ABC",
+          "volume": 100
         }
       ],
       "regime": {
@@ -999,6 +1118,23 @@
           "right": "CALL",
           "source": "example",
           "strike": "110",
+          "underlying_price": "100",
+          "underlying_symbol": "ABC",
+          "volume": 100
+        },
+        {
+          "as_of": "2026-07-30T12:00:00Z",
+          "ask": "0.19",
+          "bid": "0.18",
+          "delta": "-0.20",
+          "expiration": "2026-08-21",
+          "iv": "0.30",
+          "metadata": {},
+          "open_interest": 200,
+          "option_symbol": "ABC_20260821_P95",
+          "right": "PUT",
+          "source": "example",
+          "strike": "95",
           "underlying_price": "100",
           "underlying_symbol": "ABC",
           "volume": 100

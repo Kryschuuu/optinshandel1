@@ -59,7 +59,7 @@ def test_cli_backtest_and_shadow_write_json(tmp_path, capsys):
 def test_cli_demo_runs_both_strategies(capsys):
     assert main(["demo"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert set(payload) == {"amp122", "playbook3535"}
+    assert set(payload) == {"amp122", "playbook3535", "putspread"}
 
 
 def test_cli_missing_data_file_fails_without_traceback(tmp_path, capsys):
