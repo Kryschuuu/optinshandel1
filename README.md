@@ -1,6 +1,6 @@
 # Optinshandel1 — Alpha Options Research & Execution
 
-**Version:** `0.1.0-alpha.8`
+**Version:** `0.1.0-alpha.9`
 
 **Status:** Alpha / Research & Sandbox
 
@@ -120,6 +120,13 @@ make bot         # Session fortsetzen
 ```
 
 Details, Strategie `putspread` und Grenzen: `docs/ANLEITUNG.md`.
+
+### Markt-Radar
+
+```bash
+make radar-watch   # Forex, Krypto, Aktien, Indizes und ETF-Optionen beobachten
+make radar         # zusätzlich die beste ETF-Chance im Paper-Konto handeln
+```
 
 ## 3. API und Dashboard
 
@@ -260,7 +267,7 @@ Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-/Marg
 
 ## 8. Adapter und Credentials
 
-Alpha-Stand (`0.1.0-alpha.8`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
+Alpha-Stand (`0.1.0-alpha.9`), jeweils **genau eine** Implementierung je Kategorie, explizit per Name aktiviert:
 
 | Kategorie | Name | Aktivierung | Keys (nur Umgebung) |
 |---|---|---|---|
@@ -333,4 +340,4 @@ Weitere Dokumente:
 
 ## 11. Version und Lizenz
 
-Alpha `0.1.0-alpha.8` (Paper-Trading-Stufe: Datenquellen-Rotation `--feed auto` (Massive → Sugra → Yahoo Finance), Massive-Datenfeed (früher Polygon.io), Alpaca-Paper-Broker, Kosten-/Margin-Modell, Paper-Dashboard, `doctor`-Preflight je Quelle). Vorheriger Stand `0.1.0-alpha.6`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.
+Alpha `0.1.0-alpha.9` (Paper-Trading-Stufe: Datenquellen-Rotation `--feed auto` (Massive → Sugra → Yahoo Finance), Massive-Datenfeed (früher Polygon.io), Alpaca-Paper-Broker, Kosten-/Margin-Modell, Paper-Dashboard, `doctor`-Preflight je Quelle). Vorheriger Stand `0.1.0-alpha.6`, siehe [CHANGELOG](CHANGELOG.md). Lizenz: MIT (siehe `LICENSE`). Keine Produktions- oder Live-Einsatzfreigabe ist mit dieser Version verbunden.

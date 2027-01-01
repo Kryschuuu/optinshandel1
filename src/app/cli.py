@@ -33,8 +33,10 @@ from app.execution_engine import (
     BrokerTimeout,
     create_broker_adapter,
 )
+from app.market_watch import BarSource
 from app.paper_bot import PaperBot, build_strategy, status_path
 from app.paper_session import PaperSession
+from app.radar import Radar
 from app.strategies.factory import STRATEGY_NAMES, create_strategy
 from app.utils import json_dumps
 from app.vendor_transport import HttpError, HttpRetryableError
@@ -163,56 +165,88 @@ def _print_rotation(adapter) -> None:
     print(f"data source: {served}{detail}", file=sys.stderr)
 
 
-def _bot(args) -> None:
-    """Run the paper bot until Ctrl-C (or one cycle with --once)."""
+def _open_bot(args, settings, adapter, audit, *, persist: bool = True) -> PaperBot:
+    """Paper account and bot on it, shared by ``bot`` and ``radar``."""
+    broker = create_broker_adapter(args.broker, settings)
+    if args.broker != "sandbox":
+        broker.check_account()  # type: ignore[attr-defined]
+    session = PaperSession(
+        build_strategy(args.strategy, settings),
+        **_run_args(args),
+        settings=settings,
+        broker=broker,
+        audit_log=audit,
+    )
+    bot = PaperBot(
+        session,
+        adapter,
+        settings,
+        symbol=(args.symbol or settings.paper_symbol).strip().upper(),
+        history=yahoo_daily_closes,
+        state_path=args.state,
+    )
+    state = Path(args.state)
+    if persist and not args.fresh and state.is_file():
+        if not status_path(state).is_file():
+            raise ValueError(
+                f"{state} stammt nicht vom Bot (z. B. aus `make paper`). Neu beginnen mit "
+                "--fresh (`make bot-fresh`)."
+            )
+        _resume(session, args.state)
+    elif persist:
+        # Write the empty account at once: the dashboard shows the configured capital
+        # even while the market is closed and no cycle has produced a decision yet.
+        session.save_state(state)
+        bot.mark_started()
+    return bot
+
+
+def _paper_settings(args):
     _apply_paper_defaults(args)
     settings = get_settings().model_copy(update={"broker_adapter": args.broker})
     if args.interval:
         settings = settings.model_copy(update={"paper_interval_seconds": max(args.interval, 60)})
-    symbol = (args.symbol or settings.paper_symbol).strip().upper()
+    return settings
+
+
+def _bot(args) -> None:
+    """Run the paper bot until Ctrl-C (or one cycle with --once)."""
+    settings = _paper_settings(args)
     adapter = create_market_data_adapter("auto", settings=settings)
-    broker = create_broker_adapter(args.broker, settings)
-    if args.broker != "sandbox":
-        broker.check_account()  # type: ignore[attr-defined]
     audit = SQLiteAuditLog(args.audit)
     try:
-        session = PaperSession(
-            build_strategy(args.strategy, settings),
-            **_run_args(args),
-            settings=settings,
-            broker=broker,
-            audit_log=audit,
-        )
-        bot = PaperBot(
-            session,
-            adapter,
-            settings,
-            symbol=symbol,
-            history=yahoo_daily_closes,
-            state_path=args.state,
-        )
-        state = Path(args.state)
-        if not args.fresh and state.is_file():
-            if not status_path(state).is_file():
-                raise ValueError(
-                    f"{state} stammt nicht vom Bot (z. B. aus `make paper`). Neu beginnen mit "
-                    "--fresh (`make bot-fresh`)."
-                )
-            _resume(session, args.state)
-        else:
-            # Write the empty account at once: the dashboard shows the configured capital
-            # even while the market is closed and no cycle has produced a decision yet.
-            session.save_state(state)
-            bot.mark_started()
+        bot = _open_bot(args, settings, adapter, audit)
         print(
-            f"Paper-Bot: {symbol} | {args.strategy} | Broker {args.broker} | Startkapital "
-            f"{session.initial_equity} | max. Verlust je Trade {session.risk_budget} | alle "
-            f"{settings.paper_interval_seconds} s | Ende mit Strg+C"
+            f"Paper-Bot: {bot.session.active_symbol or bot.symbol} | {args.strategy} | Broker "
+            f"{args.broker} | Startkapital {bot.session.initial_equity} | max. Verlust je Trade "
+            f"{bot.session.risk_budget} | alle {settings.paper_interval_seconds} s | Ende mit Strg+C"
         )
         try:
             bot.run(once=args.once)
         except KeyboardInterrupt:
             print("Bot beendet; Stand ist gespeichert.")
+    finally:
+        audit.close()
+
+
+def _radar(args) -> None:
+    """Watch many markets, scan ETF put spreads and paper-trade the best one."""
+    settings = _paper_settings(args)
+    massive = None
+    if settings.massive_api_key_value():
+        massive = create_market_data_adapter("massive", settings=settings).daily_bars
+    audit = SQLiteAuditLog(args.audit)
+    try:
+        bot = None
+        if settings.paper_tail_risk_score is not None:
+            bot = _open_bot(
+                args, settings, YahooFinanceAdapter(), audit, persist=not args.watch_only
+            )
+        radar = Radar(settings, BarSource(massive=massive), bot, trade=not args.watch_only)
+        try:
+            radar.run(once=args.once)
+        except KeyboardInterrupt:
+            print("Radar beendet; Stand ist gespeichert.")
     finally:
         audit.close()
 
@@ -559,7 +593,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     paper.add_argument(
         "--state",
-        default="var/paper_state.json",
+        default=get_settings().paper_state_path,
         help="Session state file; an existing file resumes the session ('' disables)",
     )
     paper.add_argument(
@@ -581,6 +615,20 @@ def build_parser() -> argparse.ArgumentParser:
     bot.add_argument("--state", default=get_settings().paper_state_path)
     bot.add_argument("--audit", default="var/audit/paper.sqlite3")
     bot.set_defaults(func=_bot)
+    radar = subparsers.add_parser("radar", help="Watch many markets and paper-trade the best")
+    radar.add_argument("--symbol", help="Default: OPTINSHANDEL_PAPER_SYMBOL")
+    radar.add_argument("--strategy", choices=STRATEGY_NAMES)
+    radar.add_argument("--broker", choices=("sandbox", "alpaca"), default="sandbox")
+    radar.add_argument("--initial-equity")
+    radar.add_argument("--risk-budget")
+    radar.add_argument("--base-quantity", default="1")
+    radar.add_argument("--interval", type=int, help="Seconds between cycles (min 60)")
+    radar.add_argument("--once", action="store_true", help="One cycle, then exit")
+    radar.add_argument("--fresh", action="store_true", help="Start over, ignore saved state")
+    radar.add_argument("--state", default=get_settings().paper_state_path)
+    radar.add_argument("--audit", default="var/audit/paper.sqlite3")
+    radar.add_argument("--watch-only", action="store_true", help="Observe, never trade")
+    radar.set_defaults(func=_radar)
     tui = subparsers.add_parser(
         "tui", help="Interactive terminal UI for a paper session (requires textual)"
     )

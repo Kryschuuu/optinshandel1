@@ -2,6 +2,21 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.9] - 2027-01-01
+
+### Added
+
+- `radar` (`make radar`, `radar-fresh`, `radar-watch`): beobachtet Forex, Krypto, Aktien, Indizes und Rohstoffe, meldet Signale und durchsucht ETFs nach Put-Spreads. Höchstens eine Paper-Position.
+- Dashboard-Abschnitt „Markt-Radar“ und `GET /api/v1/radar`.
+
+### Changed
+
+- `bot` folgt dem Symbol einer offenen Position, auch wenn sie vom Radar stammt.
+
+### Fixed
+
+- Tests lasen und beschädigten die echte Session in `var/` (Fehlschlag nach `make bot`).
+
 ## [0.1.0-alpha.8] - 2027-01-01
 
 ### Added

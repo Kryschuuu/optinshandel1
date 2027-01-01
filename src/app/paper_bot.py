@@ -14,6 +14,7 @@ from app.data_layer.base import MarketDataAdapter, SourceUnavailableError
 from app.data_layer.enrich import enrich_snapshot
 from app.kill_switch_file import sync_kill_switch
 from app.paper_session import PaperSession, PaperSessionEvent
+from app.schemas import MarketSnapshot
 from app.strategies.base import Strategy
 from app.strategies.factory import create_strategy
 from app.utils import utc_now
@@ -58,56 +59,57 @@ class PaperBot:
         self.state_path = Path(state_path)
         self.clock = clock
         self.log = log
-        self._closes: tuple[date, list[float]] | None = None
+        self._closes: dict[tuple[str, date], list[float]] = {}
 
     def mark_started(self) -> None:
         self._status("Neue Session, noch keine Entscheidung.", None)
 
-    def _history(self) -> list[float] | None:
+    def _history(self, symbol: str) -> list[float] | None:
         if self.settings.paper_iv_hv_ratio is not None:
             return None
-        today = self.clock().date()
-        if self._closes is None or self._closes[0] != today:
-            self._closes = (today, self.history(self.symbol))
-        return self._closes[1]
+        key = (symbol, self.clock().date())
+        if key not in self._closes:
+            self._closes[key] = self.history(symbol)
+        return self._closes[key]
 
-    def _fetch(self):
+    def _fetch(self, symbol: str):
         position = self.session.open_position
-        required = (
-            {leg.expiration.isoformat() for leg in position.intent.legs} if position else set()
-        )
+        required = set()
+        if position and position.intent.legs[0].underlying_symbol == symbol:
+            required = {leg.expiration.isoformat() for leg in position.intent.legs}
         configure = getattr(self.adapter, "configure_chain", None)
         if configure is not None:
             configure(target_dte=self.settings.paper_target_dte, required=required)
         elif hasattr(self.adapter, "target_dte"):
             self.adapter.target_dte = self.settings.paper_target_dte
             self.adapter.required_expirations = required
-        snapshot = self.adapter.get_snapshot(self.symbol, self.clock())
+        snapshot = self.adapter.get_snapshot(symbol, self.clock())
         if snapshot is None:
             raise SourceUnavailableError("Keine Daten", reason="no_data")
         return snapshot
 
-    def run_once(self) -> PaperSessionEvent | None:
-        """One cycle. Returns ``None`` when no decision was taken (stale or no data)."""
-        sync_kill_switch(self.settings.kill_switch_path, self.session.risk_gate.kill_switch)
-        snapshot = self._fetch()
+    def prepare(self, symbol: str) -> tuple[MarketSnapshot | None, str | None]:
+        """Fetch and enrich one symbol. ``(None, reason)`` if the data are stale."""
+        snapshot = self._fetch(symbol)
         newest = max((quote.as_of for quote in snapshot.quotes), default=snapshot.as_of)
-        age = self.clock() - newest
-        if age > timedelta(seconds=self.settings.paper_max_data_age_seconds):
-            self._status(
+        if self.clock() - newest > timedelta(seconds=self.settings.paper_max_data_age_seconds):
+            return None, (
                 f"Markt geschlossen oder Daten veraltet (Stand {newest:%d.%m. %H:%M} UTC); "
-                "keine Entscheidung.",
-                snapshot.source,
+                "keine Entscheidung."
             )
-            return None
-        snapshot = enrich_snapshot(
+        return enrich_snapshot(
             snapshot,
-            closes=self._history(),
+            closes=self._history(symbol),
             tail_risk_score=self.settings.paper_tail_risk_score or Decimal("0"),
             target_dte=self.settings.paper_target_dte,
             risk_free_rate=self.settings.paper_risk_free_rate,
             iv_hv_override=self.settings.paper_iv_hv_ratio,
-        )
+        ), None
+
+    def apply(self, snapshot: MarketSnapshot) -> PaperSessionEvent:
+        """One account step on a prepared snapshot, persisted."""
+        sync_kill_switch(self.settings.kill_switch_path, self.session.risk_gate.kill_switch)
+        self.symbol = snapshot.symbol
         event = self.session.step(snapshot)
         self.session.save_state(self.state_path)
         codes = f" [{', '.join(event.risk_codes)}]" if event.risk_codes else ""
@@ -118,6 +120,21 @@ class PaperBot:
             snapshot.source,
         )
         return event
+
+    def note(self, message: str) -> None:
+        """Status line for the dashboard without an account step."""
+        self._status(message, None)
+
+    def run_once(self) -> PaperSessionEvent | None:
+        """One cycle. Returns ``None`` when no decision was taken (stale or no data)."""
+        # An open position decides the symbol (the radar may have opened another one).
+        symbol = self.session.active_symbol or self.symbol
+        self.symbol = symbol
+        snapshot, problem = self.prepare(symbol)
+        if snapshot is None:
+            self._status(problem or "Keine Daten", None)
+            return None
+        return self.apply(snapshot)
 
     def _status(self, message: str, source: str | None) -> None:
         now = self.clock()

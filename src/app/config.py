@@ -111,6 +111,14 @@ class Settings(BaseSettings):
     paper_initial_equity: Decimal = Field(default=Decimal("10000"), gt=0)
     # Maximum loss per new trade; unset = equity * risk_max_risk_per_trade_pct.
     paper_risk_budget: Decimal | None = Field(default=None, gt=0)
+    radar_path: str = "var/radar.json"
+    radar_forex: str = (
+        "EURUSD,GBPUSD,USDJPY,USDCHF,AUDUSD,USDCAD,NZDUSD,EURGBP,EURJPY,EURCHF"
+    )
+    radar_crypto: str = "BTC,ETH,SOL,XRP,ADA,DOGE"
+    radar_stocks: str = "AAPL,MSFT,NVDA,AMZN,GOOGL,META,TSLA,SAP.DE,SIE.DE,ALV.DE"
+    radar_indices: str = "^GSPC,^NDX,^DJI,^GDAXI,^STOXX50E,^N225,^VIX,GC=F,SI=F,CL=F"
+    radar_option_symbols: str = "SPY,QQQ,IWM,DIA,GLD,TLT,XLK,XLV,XLI,SMH"
     paper_strategy: str = "putspread"
     paper_symbol: str = "SPY"
     paper_interval_seconds: int = Field(default=900, ge=60)

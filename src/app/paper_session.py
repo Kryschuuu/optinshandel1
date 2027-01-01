@@ -443,6 +443,12 @@ class PaperSession:
         return self._pending_entry
 
     @property
+    def active_symbol(self) -> str | None:
+        """Underlying of the open position or working entry order, if any."""
+        held = self._position or self._pending_entry
+        return held.intent.legs[0].underlying_symbol if held else None
+
+    @property
     def equity(self) -> Decimal:
         return self.initial_equity + self._realized_pnl + self._last_unrealized
 
