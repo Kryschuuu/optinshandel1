@@ -172,3 +172,6 @@ def _hermetic_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("OPTINSHANDEL_PAPER_STRATEGY", "playbook3535")
     # The dashboard kill switch must not leak between tests through the shared file.
     monkeypatch.setenv("OPTINSHANDEL_KILL_SWITCH_PATH", str(tmp_path / "kill_switch.json"))
+    # Never touch the developer's real paper session or radar report in var/.
+    monkeypatch.setenv("OPTINSHANDEL_PAPER_STATE_PATH", str(tmp_path / "paper_state.json"))
+    monkeypatch.setenv("OPTINSHANDEL_RADAR_PATH", str(tmp_path / "radar.json"))

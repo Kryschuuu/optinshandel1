@@ -538,6 +538,20 @@ class MassiveMarketDataAdapter:
             metadata={"provider": "massive:v3/snapshot/options"},
         )
 
+    def daily_bars(self, ticker: str, start: date, end: date) -> list[tuple[date, float]]:
+        """Daily closes of one ticker, oldest first (used by the market radar)."""
+        payload = self._get_json(
+            f"/v2/aggs/ticker/{ticker}/range/1/day/{start.isoformat()}/{end.isoformat()}",
+            {"sort": "asc", "limit": "5000"},
+        )
+        bars = [
+            (datetime.fromtimestamp(row["t"] / 1000, tz=UTC).date(), float(row["c"]))
+            for row in payload.get("results") or []
+        ]
+        if not bars:
+            raise MassiveDataError(f"Massive has no daily bars for {ticker}")
+        return bars
+
     def market_access(self) -> list[tuple[str, str]]:
         """Per market ``open``, ``plan`` (403) or an error token.
 

@@ -1,4 +1,4 @@
-.PHONY: install test lint demo backtest shadow serve paper paper-costs tui bot bot-fresh doctor \
+.PHONY: install test lint demo backtest shadow serve paper paper-costs tui bot bot-fresh radar radar-fresh radar-watch doctor \
 	smoke-live smoke-massive smoke-polygon smoke-alpaca-paper
 
 # Interpreter resolution: the active virtualenv first (so `make` and `python -m app`
@@ -56,6 +56,17 @@ bot:
 # Discards the saved paper session and starts again with the configured capital.
 bot-fresh:
 	$(PY) -m app bot --fresh
+
+# ---- Market radar: many markets watched, best ETF put spread paper-traded
+radar:
+	$(PY) -m app radar
+
+radar-fresh:
+	$(PY) -m app radar --fresh
+
+# Observe only: no orders, the paper account stays untouched.
+radar-watch:
+	$(PY) -m app radar --watch-only
 
 # ---- Opt-in, env-gated, READ-ONLY live smoke (never part of `make test`) ----
 # Requires OPTINSHANDEL_LIVE_SMOKE=1 plus the vendor key(s) in the environment.

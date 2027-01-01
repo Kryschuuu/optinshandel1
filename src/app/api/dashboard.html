@@ -437,6 +437,31 @@
           </p>
         </section>
 
+        <section id="radar" class="section" aria-labelledby="h-radar">
+          <div class="section-head">
+            <h2 id="h-radar">Markt-Radar</h2>
+            <span class="section-sub" id="radar-caption">Noch kein Radar-Lauf. Start: make radar</span>
+          </div>
+          <div class="card">
+            <div class="table-wrap">
+              <table>
+                <caption class="sr-only">Options-Scan</caption>
+                <thead><tr><th>ETF</th><th>Status</th><th>Strikes</th><th>Verfall</th><th class="num">Prämie</th><th class="num">Max. Verlust</th><th class="num">IV/HV</th></tr></thead>
+                <tbody id="radar-options"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <div class="table-wrap">
+              <table>
+                <caption class="sr-only">Beobachtete Märkte</caption>
+                <thead><tr><th>Markt</th><th>Gruppe</th><th class="num">Kurs</th><th class="num">1 Tag</th><th class="num">20 Tage</th><th class="num">RSI</th><th>Trend</th><th>Signale</th></tr></thead>
+                <tbody id="radar-markets"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
         <section id="equity" class="section" aria-labelledby="h-equity">
           <div class="section-head">
             <h2 id="h-equity">Equity-Verlauf</h2>
@@ -1015,7 +1040,32 @@
     }
 
     // --------------------------------------------------------------- loading
+    async function loadRadar() {
+      const report = await readJson(fetch('/api/v1/radar'));
+      if (report.status !== 'ok') return;
+      const errors = report.errors.length ? ` · nicht abrufbar: ${report.errors.join('; ')}` : '';
+      $('radar-caption').textContent = `${time(report.updated_at)} · ${report.markets.length} Märkte · ${report.trade}${errors}`;
+      const fill = (id, rows) => $(id).replaceChildren(...rows.map((cells) => {
+        const tr = node('tr');
+        cells.forEach(([text, cls]) => tr.appendChild(node('td', text, cls)));
+        return tr;
+      }));
+      const usd = (v) => (v === undefined ? '—' : `${num(v)} USD`);
+      fill('radar-options', report.options.map((r) => [
+        [r.symbol], [r.status, r.status === 'Kandidat' ? 'pos' : ''], [r.strikes || '—'], [r.expiry || '—'],
+        [usd(r.credit), 'num'], [usd(r.max_loss), 'num'], [r.iv_hv === undefined ? '—' : num(r.iv_hv), 'num'],
+      ]));
+      fill('radar-markets', report.markets.map((r) => [
+        [r.symbol], [r.group], [num(r.price, r.group === 'Forex' ? 4 : 2), 'num'],
+        [`${num(r.change_1d_pct)} %`, `num ${tone(r.change_1d_pct)}`],
+        [`${num(r.change_20d_pct)} %`, `num ${tone(r.change_20d_pct)}`],
+        [num(r.rsi, 0), 'num'], [r.trend],
+        [r.signals.map((s) => (r.new_signals.includes(s) ? `NEU: ${s}` : s)).join(', ') || '—'],
+      ]));
+    }
+
     async function loadStatus() {
+      loadRadar().catch(() => {});
       if (state.loading || state.modalOpen) return;
       state.loading = true;
       $('refresh').disabled = true;

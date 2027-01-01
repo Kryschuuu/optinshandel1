@@ -81,6 +81,30 @@ Standardstrategie `putspread`: verkauft einen Put mit Delta um −0,35 auf SPY u
 - Fills zum Limitpreis sind optimistischer als ein echter Markt.
 - `--broker alpaca` sendet Orders an das Alpaca-Paper-Konto (`python -m app bot --broker alpaca`). Das Startkapital des Bots bleibt die Einstellung oben, nicht der Alpaca-Kontostand.
 
+## Markt-Radar: viele Märkte beobachten
+
+```bash
+make radar-watch    # nur beobachten, keine Orders
+make radar          # beobachten und die beste ETF-Chance im Paper-Konto handeln
+make radar-fresh    # dasselbe mit neuem Konto
+```
+
+| Bereich | Standard | Handel |
+|---|---|---|
+| Forex | 10 Paare (EURUSD, GBPUSD, USDJPY …) | nur Beobachtung |
+| Krypto | BTC, ETH, SOL, XRP, ADA, DOGE | nur Beobachtung |
+| Aktien | 10 US- und DE-Werte | nur Beobachtung |
+| Indizes und Rohstoffe | S&P 500, Nasdaq, DAX, Euro Stoxx, Nikkei, VIX, Gold, Silber, Öl | nur Beobachtung |
+| ETF-Optionen | SPY, QQQ, IWM, DIA, GLD, TLT, XLK, XLV, XLI, SMH | Put-Spread im Paper-Konto |
+
+- **Signale:** Ausbruch über das 20-Tage-Hoch oder unter das Tief, RSI über 70 oder unter 30, Kreuzung SMA20/SMA50, Tagesbewegung über zwei Standardabweichungen. `NEU` heißt: seit dem letzten Lauf dazugekommen. Signale beschreiben vergangene Kurse und sind keine Empfehlung.
+- **Auswahl:** Nur ETFs, die Strategie und Risk-Gate bestehen. ETFs im Abwärtstrend kommen zuletzt, sonst zählt das höchste IV/HV. Es ist immer höchstens **eine** Position offen.
+- **Forex** kann das Projekt nicht handeln: Ausführung und Risk-Gate kennen nur Optionen.
+- Einzelaktien werden nicht gehandelt, weil die freien Quellen keine Earnings-Termine liefern.
+- Datenquelle ist Yahoo. Für Forex und Krypto springt Massive ein (Tagesdaten, gebremst auf 5 Anfragen pro Minute).
+- Listen ändern: `OPTINSHANDEL_RADAR_*` in `.env` (siehe `.env.example`). Ergebnis: Terminal, Dashboard-Abschnitt „Markt-Radar“ und `var/radar.json`.
+- `radar` und `bot` nutzen dasselbe Konto. Immer nur einen davon laufen lassen.
+
 ## 2. Dashboard laden
 
 Das Dashboard zeigt den Zustand einer Paper-Session: KPIs, Equity-Kurve, offene Positionen, Trades, Events, Audit-Kettenstatus und die Kill-Switch-Bedienung.

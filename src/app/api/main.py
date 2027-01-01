@@ -167,6 +167,15 @@ def create_app(
     def audit_events() -> JSONResponse:
         return JSONResponse([event.model_dump(mode="json") for event in audit.list_events()])
 
+    @application.get("/api/v1/radar")
+    def radar_report() -> JSONResponse:
+        """Last report written by ``python -m app radar`` (read-only)."""
+        try:
+            report = json.loads(Path(settings.radar_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return JSONResponse({"status": "no_report"})
+        return JSONResponse({"status": "ok", **report})
+
     @application.get("/api/v1/paper/session")
     def paper_session_status() -> JSONResponse:
         """Read-only view of the persisted paper session state (never mutates it)."""
