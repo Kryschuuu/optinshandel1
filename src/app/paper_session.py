@@ -32,9 +32,10 @@ GTC exits:
   a working GTC exit is reconciled/repriced on later snapshots via
   ``ExecutionEngine.reprice`` instead of repeatedly submitting a new close
   intent.  That path still goes through RiskGate (including the kill switch)
-  and the audit log.  If the broker refuses replacement or cannot reprice,
-  the documented fallback is a fresh **limit** exit intent (never a market
-  order).
+  and the audit log.  If the broker refuses replacement, the working order
+  stays tracked.  A fresh **limit** exit intent (never a market order) is only
+  built once the broker confirms the old order as cancelled/rejected/expired
+  without a fill.
 
 Persistence:
 
@@ -137,6 +138,13 @@ class PaperPosition(AppModel):
     exit_report: ExecutionReport | None = None
     exit_broker_order_id: str | None = None
     exit_intent: TradeIntent | None = None
+
+
+class PaperPendingEntry(AppModel):
+    """An entry order the broker accepted but has not completely filled."""
+
+    intent: TradeIntent
+    report: ExecutionReport
 
 
 class PaperOpenPositionView(AppModel):
@@ -395,6 +403,7 @@ class PaperSession:
         self._last_slippage_to_exit = Decimal("0")
         self._processed_keys: set[str] = set()
         self._position: PaperPosition | None = None
+        self._pending_entry: PaperPendingEntry | None = None
         self._trades: list[PaperTrade] = []
         self._events: list[PaperSessionEvent] = []
         self._equity_curve: list[EquityPoint] = []
@@ -427,6 +436,10 @@ class PaperSession:
     @property
     def open_position(self) -> PaperPosition | None:
         return self._position
+
+    @property
+    def pending_entry(self) -> PaperPendingEntry | None:
+        return self._pending_entry
 
     @property
     def equity(self) -> Decimal:
@@ -512,8 +525,10 @@ class PaperSession:
             self._last_fees_to_exit = Decimal("0")
             self._last_slippage_to_exit = Decimal("0")
 
-        # 2) Flat? Ask the strategy for a new entry (single campaign).
-        if self._position is None:
+        # 2) Flat? Follow up a working entry, else ask the strategy (single campaign).
+        if self._pending_entry is not None:
+            event = self._reconcile_entry(snapshot)
+        elif self._position is None:
             entry_event = self._maybe_enter(snapshot, event.action != "hold")
             if entry_event is not None:
                 if event.action == "hold":
@@ -551,6 +566,8 @@ class PaperSession:
             data_quality=snapshot.data_quality,
             risk_budget=self.risk_budget,
             base_quantity=self.base_quantity,
+            # Same definition as the backtest: completed campaigns so far.
+            campaign_step=len(self._trades),
         )
 
     def _maybe_exit(
@@ -570,13 +587,19 @@ class PaperSession:
         )
         context = self._context(snapshot)
 
+        if position.exit_broker_order_id and position.exit_intent is not None:
+            self._register_intent(position.exit_broker_order_id, position.exit_intent)
+
         # Working GTC exit at a broker with in-place repricing.
-        if position.exit_report is not None and getattr(self.broker, "supports_reprice", False):
+        if position.exit_report is not None and position.exit_broker_order_id:
             reconciled = self.execution_engine.reconcile(position.exit_report.model_copy(deep=True))
             position.exit_report = reconciled.model_copy(deep=True)
+            # A replaced order continues under a new broker id.
+            position.exit_broker_order_id = reconciled.broker_order_id
             if reconciled.status in {ExecutionStatus.FILLED, ExecutionStatus.PARTIALLY_FILLED}:
                 fills = self._real_fills(reconciled.fills)
-                complete = not fills or (
+                # Only the sandbox may be booked without fills (modeled prices).
+                complete = self.broker_kind == "sandbox_in_memory" or (
                     _exit_fill_cash_flow(position, fills, position.exit_intent) is not None
                 )
                 if reconciled.status == ExecutionStatus.FILLED and complete:
@@ -607,10 +630,23 @@ class PaperSession:
                 ExecutionStatus.REJECTED,
                 ExecutionStatus.EXPIRED,
             }:
+                if self._real_fills(reconciled.fills):
+                    # Part of the position is already closed: a new full-size close
+                    # order would open the opposite position.
+                    event.execution_status = reconciled.status.value
+                    event.detail = (
+                        "Exit order closed after a partial fill. Reconcile the position at "
+                        "the broker manually, then restart with --fresh."
+                    )
+                    return event
                 # Broker closed/cancelled the working exit; fall back to a new limit intent.
                 position.exit_report = None
                 position.exit_broker_order_id = None
                 position.exit_intent = None
+            elif not getattr(self.broker, "supports_reprice", False):
+                event.execution_status = reconciled.status.value
+                event.detail = "Exit order still working at the broker; no new order is sent."
+                return event
 
         target_pct = intent.profit_target_pct
         if target_pct is None or position.entry_cash_flow <= 0:
@@ -667,9 +703,22 @@ class PaperSession:
             + _reason(report)
         )
         fills = self._real_fills(report.fills)
-        if report.status == ExecutionStatus.FILLED and fills and (
-            _exit_fill_cash_flow(position, fills, exit_intent) is None
-        ):
+        incomplete = (
+            report.status == ExecutionStatus.FILLED
+            and self.broker_kind != "sandbox_in_memory"
+            and _exit_fill_cash_flow(position, fills, exit_intent) is None
+        )
+        live_order = report.broker_order_id and (
+            incomplete
+            or report.status
+            in {ExecutionStatus.SUBMITTED, ExecutionStatus.PARTIALLY_FILLED}
+        )
+        if live_order:
+            # Keep tracking the order so later snapshots never send a second one.
+            position.exit_report = report.model_copy(deep=True)
+            position.exit_broker_order_id = report.broker_order_id
+            position.exit_intent = exit_intent
+        if incomplete:
             # Fail closed: a "filled" broker status without complete fills must not
             # be booked at modeled prices. The position stays open.
             event.execution_status = ExecutionStatus.PARTIALLY_FILLED.value
@@ -684,22 +733,10 @@ class PaperSession:
                 exit_intent=exit_intent,
             )
             self._book_exit(position, snapshot.as_of, exit_valuation, report, exit_intent)
-        elif (
-            report.status == ExecutionStatus.SUBMITTED
-            and getattr(self.broker, "supports_reprice", False)
-            and report.broker_order_id
-        ):
-            # Keep the working GTC exit so later snapshots use the reprice path.
-            position.exit_report = report.model_copy(deep=True)
-            position.exit_broker_order_id = report.broker_order_id
-            position.exit_intent = exit_intent
-        elif working_exit:
-            # Broker refused replacement; documented fallback is a fresh limit
-            # intent on the next snapshot (never a market order).
-            position.exit_report = None
-            position.exit_broker_order_id = None
-            position.exit_intent = None
-            event.detail += " Repricing refused; fallback to a new limit exit intent."
+        elif working_exit and not live_order:
+            # Replacement refused or blocked. The old order may still be live, so it
+            # stays tracked; only a broker-confirmed cancel/reject releases it.
+            event.detail += " Repricing refused; the working exit order stays tracked."
         return event
 
     def _book_exit(
@@ -764,31 +801,98 @@ class PaperSession:
             + (" after same-snapshot exit." if exited_today else ".")
             + _reason(report)
         )
-        if report.status == ExecutionStatus.FILLED:
-            entry = _entry_valuation(
-                decision.intent, self.fee_per_leg, self.slippage_bps, fills=self._real_fills(report.fills)
+        fills = self._real_fills(report.fills)
+        filled = report.status == ExecutionStatus.FILLED and (
+            self.broker_kind == "sandbox_in_memory"
+            or _fill_cash_flow(fills, decision.intent.legs) is not None
+        )
+        if filled:
+            self._open_position(snapshot, decision.intent, report, fills)
+        elif report.broker_order_id and report.status in {
+            ExecutionStatus.SUBMITTED,
+            ExecutionStatus.PARTIALLY_FILLED,
+            ExecutionStatus.FILLED,
+        }:
+            # The order is live at the broker: remember it, or the next snapshot
+            # would submit a second one.
+            self._pending_entry = PaperPendingEntry(
+                intent=decision.intent, report=report.model_copy(deep=True)
             )
-            self._cash += entry.cash_flow
-            self._position = PaperPosition(
-                intent=decision.intent,
-                entry_time=snapshot.as_of,
-                entry_cash_flow=entry.cash_flow,
-                entry_report_id=report.report_id,
-                entry_fees=entry.fees,
-                entry_slippage=entry.slippage_cost,
-            )
-            close = _close_valuation(
-                self._position,
-                {q.option_symbol: q for q in snapshot.quotes},
-                self.fee_per_leg,
-                self.slippage_bps,
-            )
-            self._last_unrealized = self._position.entry_cash_flow + close.cash_flow
-            self._last_marks_complete = close.complete
-            self._last_marks = close.marks
-            self._last_fees_to_exit = close.fees
-            self._last_slippage_to_exit = close.slippage_cost
+            event.detail += " Entry order is working at the broker."
         return event
+
+    def _register_intent(self, order_id: str, intent: TradeIntent) -> None:
+        register = getattr(self.broker, "register_intent", None)
+        if register is not None:
+            register(order_id, intent)
+
+    def _reconcile_entry(self, snapshot: MarketSnapshot) -> PaperSessionEvent:
+        pending = self._pending_entry
+        assert pending is not None  # caller guarantees a pending entry
+        self._register_intent(pending.report.broker_order_id or "", pending.intent)
+        report = self.execution_engine.reconcile(pending.report.model_copy(deep=True))
+        event = PaperSessionEvent(
+            timestamp=snapshot.as_of,
+            action="hold",
+            strategy_reason="ENTRY_PENDING",
+            intent_id=pending.intent.intent_id,
+            execution_status=report.status.value,
+            detail="Entry order still working at the broker; no new order is sent.",
+        )
+        fills = self._real_fills(report.fills)
+        complete = _fill_cash_flow(fills, pending.intent.legs) is not None
+        if report.status == ExecutionStatus.FILLED and complete:
+            self._open_position(snapshot, pending.intent, report, fills)
+            self._pending_entry = None
+            event.action = "entry"
+            event.detail = "Working entry filled at broker (reconciled)."
+        elif report.status in {
+            ExecutionStatus.CANCELLED,
+            ExecutionStatus.REJECTED,
+            ExecutionStatus.EXPIRED,
+        }:
+            if fills:
+                event.detail = (
+                    "Entry order closed after a partial fill. Reconcile the position at the "
+                    "broker manually, then restart with --fresh."
+                )
+            else:
+                self._pending_entry = None
+                event.detail = "Entry order closed without a fill."
+        else:
+            pending.report = report
+        return event
+
+    def _open_position(
+        self,
+        snapshot: MarketSnapshot,
+        intent: TradeIntent,
+        report: ExecutionReport,
+        fills: list[Fill],
+    ) -> None:
+        entry = _entry_valuation(
+            intent, self.fee_per_leg, self.slippage_bps, fills=fills
+        )
+        self._cash += entry.cash_flow
+        self._position = PaperPosition(
+            intent=intent,
+            entry_time=snapshot.as_of,
+            entry_cash_flow=entry.cash_flow,
+            entry_report_id=report.report_id,
+            entry_fees=entry.fees,
+            entry_slippage=entry.slippage_cost,
+        )
+        close = _close_valuation(
+            self._position,
+            {q.option_symbol: q for q in snapshot.quotes},
+            self.fee_per_leg,
+            self.slippage_bps,
+        )
+        self._last_unrealized = self._position.entry_cash_flow + close.cash_flow
+        self._last_marks_complete = close.complete
+        self._last_marks = close.marks
+        self._last_fees_to_exit = close.fees
+        self._last_slippage_to_exit = close.slippage_cost
 
     def _build_exit_intent(
         self,
@@ -915,10 +1019,13 @@ class PaperSession:
                     getattr(self.broker, "supports_reprice", False)
                 ),
                 "gtc_exit_fallback": (
-                    "Fresh limit exit intent when the broker cannot reprice or "
-                    "refuses replacement; never a market order."
+                    "Fresh limit exit intent only after the broker confirms the old order "
+                    "is closed without a fill; never a market order."
                 ),
                 "kill_switch_active": self.risk_gate.kill_switch.active,
+                "pending_entry_order_id": (
+                    self._pending_entry.report.broker_order_id if self._pending_entry else None
+                ),
                 "single_campaign": True,
             },
         )
@@ -949,6 +1056,9 @@ class PaperSession:
             "last_slippage_to_exit": str(self._last_slippage_to_exit),
             "processed": sorted(self._processed_keys),
             "open_position": self._position.model_dump(mode="json") if self._position else None,
+            "pending_entry": (
+                self._pending_entry.model_dump(mode="json") if self._pending_entry else None
+            ),
             "closed_trades": [trade.model_dump(mode="json") for trade in self._trades],
             "events": [event.model_dump(mode="json") for event in self._events],
             "equity_curve": [point.model_dump(mode="json") for point in self._equity_curve],
@@ -1004,6 +1114,10 @@ class PaperSession:
             self._processed_keys = set(data.get("processed", []))
             raw_position = data.get("open_position")
             self._position = PaperPosition.model_validate(raw_position) if raw_position else None
+            raw_pending = data.get("pending_entry")
+            self._pending_entry = (
+                PaperPendingEntry.model_validate(raw_pending) if raw_pending else None
+            )
             self._trades = [PaperTrade.model_validate(item) for item in data.get("closed_trades", [])]
             self._events = [PaperSessionEvent.model_validate(item) for item in data.get("events", [])]
             self._equity_curve = [

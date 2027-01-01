@@ -17,7 +17,7 @@ Die Evaluation verwendet keine Zufallszahlen, Netzwerkzugriffe oder Broker-APIs.
 | Daily Loss | `max(0, -daily_pnl / day_start_equity) >= 0.03` | `DAILY_LOSS_LIMIT` |
 | Lockout | `account.daily_loss_lockout == true` | `DAILY_LOSS_LOCKOUT` |
 | Drawdown | `max(0, (peak_equity - equity) / peak_equity) >= 0.10` | `MAX_DRAWDOWN` |
-| Freshness | Alter <= 900 s und nicht mehr als 1 s in der Zukunft, gemessen an `evaluated_at` (falls gesetzt, sonst `max(created_at, Snapshot-Zeit)`) | `STALE_REGIME`, `STALE_ACCOUNT`, `STALE_QUOTE` |
+| Freshness | Alter <= 900 s und nicht mehr als 1 s in der Zukunft, gemessen an `evaluated_at` (falls gesetzt, sonst `max(created_at, Snapshot-Zeit)`) | `STALE_REGIME`, `STALE_ACCOUNT`, `STALE_QUOTE` (Quotes: nur die gehandelten Legs) |
 | Spread | `(ask-bid)/mid <= 0.10`, mid > 0, ask >= bid, ask > 0 | `SPREAD_LIMIT`, `INVALID_QUOTE` |
 | Liquidität | volume >= 10, open_interest >= 20 | `LIQUIDITY_LIMIT` |
 | Earnings | 0–7 Tage vor Leg-Verfall oder 1-Tag-Blackout | `EARNINGS_BLOCK` |

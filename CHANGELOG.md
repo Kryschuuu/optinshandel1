@@ -2,6 +2,31 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.7] - 2027-01-01
+
+### Fixed
+
+- **Sugra:** Kurs, Verfallstage und Optionskette liefen auf geratenen Pfaden (HTTP 404). Jetzt die dokumentierten `/api/v2/quotes/...`-Endpunkte. VIX über `^VIX`-Kurs mit Fallback auf die Cboe-Übersicht.
+- **Doppelte Orders:** Angenommene, noch nicht ausgeführte Entry-Orders wurden vergessen; jeder weitere Snapshot sendete eine neue Order.
+- **Exit-Orders:** Abgelehntes Reprice, `replaced`, Teil-Fill und Resume führen nicht mehr zu zweiten Close-Orders oder Buchungen zu Modellpreisen.
+- **Alpaca:** weitere Status (`pending_cancel`, `done_for_day` u. a.) gelten als aktiv statt als Fehler.
+- **Risk-Gate:** `STALE_QUOTE` prüft nur die gehandelten Legs; ein alter Quote irgendwo in der Kette blockierte jeden Trade.
+- **Massive:** Während des Abrufs gestempelte Daten werden bei Live-Anfragen nicht mehr verworfen; Transportfehler beim VIX brechen den Snapshot nicht ab; ungültiges OCC-Datum überspringt nur den Kontrakt.
+- **Rotation:** Ungültige Vendor-Werte rotieren zur nächsten Quelle.
+- **Yahoo:** Kurszeit aus Minutenkerzen statt Tagesbeginn; `doctor` prüft Kette und VIX; Deprecation-Warnungen aus `yfinance` ausgeblendet; Fehlermeldung nennt den Python-Interpreter.
+- **Config:** leere Umgebungswerte (`NAME=`) führen nicht mehr zum Absturz.
+- `paper`: `campaign_step` wird an Strategien übergeben. `make install` installiert auch `yfinance`.
+
+### Changed
+
+- `make` nutzt zuerst das **aktive** virtualenv, dann `.venv` im Repo (vorher umgekehrt: `make doctor` und `python -m app doctor` konnten verschiedene Pakete sehen).
+- `doctor` zählt eine nicht nutzbare einzelne Quelle (z. B. Massive-Plan ohne Rechte) nicht mehr als Problem, solange eine andere Quelle funktioniert.
+
+### Known limits
+
+- Sugra ist nicht gegen die Live-API verifiziert.
+- `amp122` (5 Legs) ist mit Alpaca (max. 4 Legs) nicht handelbar.
+
 ## [0.1.0-alpha.6] - 2026-12-30
 
 ### Added

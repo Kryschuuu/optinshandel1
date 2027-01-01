@@ -270,7 +270,6 @@ class RiskGate:
         by_symbol: dict[str, list] = {}
         for quote in quotes:
             by_symbol.setdefault(quote.option_symbol, []).append(quote)
-            self._check_freshness(quote.as_of, reference, block, "STALE_QUOTE")
         for leg in intent.legs:
             candidates = by_symbol.get(leg.option_symbol, [])
             if not candidates:
@@ -280,6 +279,9 @@ class RiskGate:
                 block("AMBIGUOUS_QUOTE", f"Multiple quotes for {leg.option_symbol}")
                 continue
             quote = candidates[0]
+            # Only traded contracts must be fresh; a real chain always holds illiquid
+            # strikes with old quotes.
+            self._check_freshness(quote.as_of, reference, block, "STALE_QUOTE")
             if (
                 quote.underlying_symbol.upper() != leg.underlying_symbol.upper()
                 or quote.expiration != leg.expiration

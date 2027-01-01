@@ -198,8 +198,8 @@ class _SugraTransport:
         assert "apiKey" not in (params or {}), "key must not be a query parameter"
         path = urlsplit(url).path
         self.calls.append({"path": path, "params": dict(params or {})})
-        for prefix, (status, payload) in self.routes.items():
-            if path == prefix or path.startswith(prefix):
+        for route, (status, payload) in self.routes.items():
+            if path == route:
                 text = payload if isinstance(payload, str) else json.dumps(payload)
                 return HttpResponse(status, text)
         return HttpResponse(404, "")
@@ -207,35 +207,38 @@ class _SugraTransport:
 
 def _sugra_ok_routes() -> dict[str, tuple[int, object]]:
     meta = {"data_time": "2026-12-30T14:59:00Z", "source": "sugra"}
-    contract_call = "ABC261016C00100000"
-    contract_put = "ABC261016P00100000"
+    contract_call = "ABC270115C00100000"
+    contract_put = "ABC270115P00100000"
     return {
-        "/api/v2/quotes/ABC": (200, {"data": {"price": 100.5}, "meta": meta}),
-        "/api/v1/options/ABC/expirations": (
+        "/api/v2/quotes/ABC/price": (
             200,
-            {"data": {"expirations": ["2026-10-16"]}, "meta": meta},
+            {"data": {"regularMarketPrice": 100.5}, "meta": meta},
         ),
-        "/api/v1/options/ABC/chain": (
+        "/api/v2/quotes/ABC/options": (
+            200,
+            {"data": {"expirations": ["2027-01-15"]}, "meta": meta},
+        ),
+        "/api/v2/quotes/ABC/options/2027-01-15": (
             200,
             {
                 "data": {
                     "calls": [
                         {
-                            "contractSymbol": contract_call,
+                            "contract_symbol": contract_call,
                             "bid": 1.0,
                             "ask": 1.2,
-                            "impliedVolatility": 0.3,
-                            "openInterest": 50,
+                            "implied_volatility": 0.3,
+                            "open_interest": 50,
                             "volume": 7,
                         }
                     ],
                     "puts": [
                         {
-                            "contractSymbol": contract_put,
+                            "contract_symbol": contract_put,
                             "bid": 0.9,
                             "ask": 1.1,
-                            "impliedVolatility": 0.31,
-                            "openInterest": 40,
+                            "implied_volatility": 0.31,
+                            "open_interest": 40,
                             "volume": 3,
                         }
                     ],
@@ -252,7 +255,7 @@ def _sugra_ok_routes() -> dict[str, tuple[int, object]]:
 
 def test_sugra_snapshot_from_documented_envelope_uses_header_key_and_source_timestamp():
     transport = _SugraTransport(_sugra_ok_routes())
-    adapter = SugraMarketDataAdapter(SUGRA_KEY, transport=transport, sleep=lambda _s: None)
+    adapter = SugraMarketDataAdapter(SUGRA_KEY, transport=transport, sleep=lambda _s: None, clock=lambda: NOW)
     snapshot = adapter.get_snapshot("ABC", NOW)
     assert snapshot.source == "sugra"
     assert {q.right for q in snapshot.quotes} == {OptionRight.CALL, OptionRight.PUT}
@@ -262,8 +265,8 @@ def test_sugra_snapshot_from_documented_envelope_uses_header_key_and_source_time
 
 
 def test_sugra_403_is_a_rotatable_source_error_without_body_or_key():
-    transport = _SugraTransport({"/api/v2/quotes/ABC": (403, {"message": "plan"})})
-    adapter = SugraMarketDataAdapter(SUGRA_KEY, transport=transport, sleep=lambda _s: None)
+    transport = _SugraTransport({"/api/v2/quotes/ABC/price": (403, {"message": "plan"})})
+    adapter = SugraMarketDataAdapter(SUGRA_KEY, transport=transport, sleep=lambda _s: None, clock=lambda: NOW)
     with pytest.raises(SourceUnavailableError) as info:
         adapter.get_snapshot("ABC", NOW)
     assert info.value.reason == "sugra_http_403"
@@ -272,12 +275,12 @@ def test_sugra_403_is_a_rotatable_source_error_without_body_or_key():
 
 def test_sugra_schema_mismatch_fails_closed_instead_of_guessing_a_price():
     routes = _sugra_ok_routes()
-    routes["/api/v2/quotes/ABC"] = (
+    routes["/api/v2/quotes/ABC/price"] = (
         200,
         {"data": {"something_else": 1}, "meta": {"data_time": "2026-12-30T14:59:00Z"}},
     )
     adapter = SugraMarketDataAdapter(
-        SUGRA_KEY, transport=_SugraTransport(routes), sleep=lambda _s: None
+        SUGRA_KEY, transport=_SugraTransport(routes), sleep=lambda _s: None, clock=lambda: NOW
     )
     with pytest.raises(SourceUnavailableError) as info:
         adapter.get_snapshot("ABC", NOW)
@@ -291,7 +294,7 @@ def test_sugra_missing_vix_is_best_effort_and_visible():
         {"data": {"indices": []}, "meta": {"data_time": "2026-12-30T14:59:00Z"}},
     )
     adapter = SugraMarketDataAdapter(
-        SUGRA_KEY, transport=_SugraTransport(routes), sleep=lambda _s: None
+        SUGRA_KEY, transport=_SugraTransport(routes), sleep=lambda _s: None, clock=lambda: NOW
     )
     snapshot = adapter.get_snapshot("ABC", NOW)
     assert snapshot.regime.vix_level is None

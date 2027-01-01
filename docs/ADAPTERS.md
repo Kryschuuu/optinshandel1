@@ -87,9 +87,10 @@ Wenn keine Quelle liefert, endet der Lauf mit einer Zeile (`Keine Datenquelle ko
 
 - Basis `https://sugra.ai`, Header `x-api-key`, Antwort `{"data": ..., "meta": ...}`.
 - Schlüssel: `SUGRA_API_KEY`. Kostenloser Key mit 50 Anfragen pro Tag unter app.sugra.ai.
-- **Belegt in der Dokumentation:** Umschlag, `meta.data_time` als Quellzeit, `/api/v1/cboe/volatility` (VIX), Parameter `expiry` der Cboe-Kette.
-- **Nicht gegen eine Live-Antwort verifiziert:** Pfade für Kurs (`PATH_QUOTE`), Verfallstage (`PATH_EXPIRATIONS`) und Optionskette (`PATH_CHAIN`) sowie die Feldnamen. Sie stehen als Konstanten in `src/app/data_layer/sugra.py`. Eine Abweichung endet als `sugra_schema_*` und rotiert weiter.
-- Nachweis vor dem Vertrauen: `python -m app doctor` mit einem Free-Key. Erst wenn die Zeilen `quote`, `options expirations` und `volatility index (VIX)` grün sind, ist der Adapter belegt.
+- **Pfade laut Herstellerdoku:** `/api/v2/quotes/{symbol}/price` (`regularMarketPrice`), `/api/v2/quotes/{symbol}/options` (Verfallstage), `/api/v2/quotes/{symbol}/options/{date}` (Kette ohne Delta). Je Snapshot höchstens die 4 nächsten Verfälle.
+- **VIX:** zuerst Kurs von `^VIX`, sonst `/api/v1/cboe/volatility`. Beides ist für den VIX **nicht dokumentiert**; klappt keins, bleibt der VIX leer und `doctor` nennt die gelieferten Feldnamen.
+- Historische `as_of` werden abgelehnt (`sugra_live_only`), als veraltet markierte Antworten (`meta.stale`) ebenfalls (`sugra_stale`). HTTP 429 (Tageskontingent) wird nicht wiederholt.
+- **Noch nicht gegen eine Live-Antwort verifiziert.** Nachweis mit `python -m app doctor`.
 
 ### Yahoo Finance (`yahoo`, letzte Stufe)
 
@@ -128,8 +129,10 @@ Abbildung:
 - Einzelleg: `order_class=simple`, `limit_price` pro Aktie (nie × 100), Seite `buy`/`sell`, `time_in_force` `day`/`gtc`.
 - Mehrleg (2–4 Legs gleicher Menge): `order_class=mleg`, Netto-Limit pro Aktie (Debit positiv, Credit negativ, GCD-normierte `ratio_qty`), `position_intent` `*_to_open` bzw. `*_to_close` für Profit-Target-Exits.
 - Timeout beim Submit → `BrokerTimeout` mit der stabilen Client-ID (Engine ruft `cancel_order`, das per Client-ID auflöst).
-- Reprice (`PATCH /v2/orders/{id}`): Alpaca liefert die **Ersatzorder mit neuer ID**; diese ID ist danach die arbeitende Order. Abgelehnte Replace → `BrokerRepriceRequired` (Engine/Session wählt den Fallback). Nie eine Market-Order.
-- Reconcile: `get_order` über Order-ID oder Client-ID; Status-Mapping `new/accepted/pending_*` → SUBMITTED, `partially_filled`, `filled`, `canceled`, `rejected`, `expired`; der alte Auftrag nach Replace (`replaced`) → CANCELLED.
+- Reprice (`PATCH /v2/orders/{id}`): Alpaca liefert die **Ersatzorder mit neuer ID**; diese ID ist danach die arbeitende Order. Abgelehnte Replace → `BrokerRepriceRequired`; die Session verfolgt die alte Order weiter, bis der Broker sie als geschlossen meldet. Nie eine Market-Order.
+- Reconcile: `get_order` über Order-ID oder Client-ID; Status-Mapping `new/accepted/pending_*` → SUBMITTED, `partially_filled`, `filled`, `canceled`, `rejected`, `expired`; der alte Auftrag nach Replace (`replaced`) wird über `replaced_by` bis zur aktiven Ersatzorder verfolgt.
+- Angenommene, noch nicht ausgeführte Entry-Orders merkt sich die `PaperSession` (auch im State-File) und sendet keine zweite.
+- Grenze: Alpaca erlaubt höchstens 4 Legs. `amp122` baut 5 Legs und wird deshalb vom Alpaca-Adapter immer abgelehnt.
 - Fills werden nur mit bekanntem Intent gemappt; ohne Intent (fremder Prozess) wird der Status ohne erfundene Preise gemeldet (`FILL_MAPPING_REQUIRES_INTENT`).
 
 Tests: `tests/test_alpaca_paper.py` (Fake-Transport + recorded Fixtures `tests/fixtures/alpaca_order_*.json`): Guards, Idempotency, Timeout, mleg-Payload, Reconcile, Reprice (akzeptiert/abgelehnt), Cancel-Idempotenz.

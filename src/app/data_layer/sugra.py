@@ -4,24 +4,28 @@ Authentication: ``x-api-key`` header. Every data response is wrapped as ``{"data
 
 Verification status (read this before relying on the adapter):
 
-* Documented and used here: the ``data`` + ``meta`` envelope, ``meta.data_time`` as the source
-  timestamp, the ``x-api-key`` header, the ``/api/v1/cboe/volatility`` endpoint (volatility
-  index values), and the ``expiry`` query parameter of the Cboe option chain.
-* **Not verified against a live response**: the exact paths of the stock quote, the option
-  expirations and the stock option chain, and their field names. They are isolated in the
-  ``PATH_*`` constants and in the ``_FIELD_*`` aliases below. Any mismatch raises
-  :class:`SourceUnavailableError` with reason ``sugra_schema_*``, so the rotation moves on to
-  the next source instead of trading on a guessed value.
+* Taken from the vendor documentation (docs.sugra.ai) and the official ``Sugra-Systems``
+  repositories: the quote, expirations and chain paths, ``regularMarketPrice`` /
+  ``regularMarketTime``, the chain contract fields, the ``data`` + ``meta`` envelope,
+  the ``x-api-key`` header and the ``/api/v1/cboe/volatility`` path.
+* **Not documented**: the name of the value field inside ``/api/v1/cboe/volatility`` and
+  whether the quote endpoint accepts the index symbol ``^VIX``. Both are tried; if neither
+  works the VIX stays unknown and ``doctor`` prints the field names the vendor sent.
+* Not yet verified against a live response. Any mismatch raises
+  :class:`SourceUnavailableError` with reason ``sugra_*``, so the rotation moves on
+  instead of trading on a guessed value.
 
 Sugra's free tier allows 50 requests per day; the failover cooldown exists to protect it.
 """
 
 from __future__ import annotations
 
+import re
+import time
 import urllib.parse
 from collections import Counter
 from collections.abc import Callable, Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -42,22 +46,26 @@ SOURCE = "sugra"
 DEFAULT_BASE_URL = "https://sugra.ai"
 ALLOWED_HOSTS = frozenset({"sugra.ai"})
 
-# UNVERIFIED stock-side paths (see module docstring). Change here only after a live check.
-PATH_QUOTE = "/api/v2/quotes/{symbol}"
-PATH_EXPIRATIONS = "/api/v1/options/{symbol}/expirations"
-PATH_CHAIN = "/api/v1/options/{symbol}/chain"
-# Documented: latest values for all tracked volatility indices (VIX, RVX, VVIX, ...).
+PATH_QUOTE = "/api/v2/quotes/{symbol}/price"
+PATH_EXPIRATIONS = "/api/v2/quotes/{symbol}/options"
+PATH_CHAIN = "/api/v2/quotes/{symbol}/options/{date}"
+# Latest values for all tracked volatility indices (VIX, RVX, VVIX, ...).
 PATH_VOLATILITY = "/api/v1/cboe/volatility"
 
-_FIELD_PRICE = ("price", "last", "last_price")
+LIVE_TOLERANCE = timedelta(minutes=5)
+MAX_EXPIRATIONS = 4  # bounded request count (free tier budget)
+
+_FIELD_PRICE = ("regularMarketPrice",)
 _FIELD_BID = ("bid",)
 _FIELD_ASK = ("ask",)
-_FIELD_IV = ("impliedVolatility", "implied_volatility", "iv")
-_FIELD_OI = ("openInterest", "open_interest")
+_FIELD_IV = ("implied_volatility", "impliedVolatility")
+_FIELD_OI = ("open_interest", "openInterest")
 _FIELD_VOLUME = ("volume",)
-_FIELD_CONTRACT = ("contractSymbol", "contract_symbol", "symbol")
-_FIELD_STRIKE = ("strike", "strike_price")
-_FIELD_VIX_VALUE = ("value", "last", "price", "level")
+_FIELD_CONTRACT = ("contract_symbol", "contractSymbol")
+# Never "close"/"previous close": a prior-day value must not pass as the current level.
+_FIELD_VIX_VALUE = ("current_price", "value", "last", "last_price", "price", "level")
+_VIX_NAMES = frozenset({"VIX", "^VIX", "_VIX"})
+_FIELD_NAME = re.compile(r"^[A-Za-z0-9_]{1,32}$")
 
 
 def _first(mapping: Mapping[str, Any], names: tuple[str, ...]) -> Any:
@@ -128,7 +136,7 @@ class SugraMarketDataAdapter:
         self._timeout = timeout
         self._max_retries = max_retries
         self._backoff = backoff_seconds
-        self._sleep = sleep or (lambda _s: None)
+        self._sleep = sleep or time.sleep
         self._clock = clock
         self._earnings = list(earnings_events or [])
         self.last_diagnostics: dict[str, Any] = {}
@@ -149,6 +157,8 @@ class SugraMarketDataAdapter:
                 max_retries=self._max_retries,
                 backoff_seconds=self._backoff,
                 sleep=self._sleep,
+                # 429 means the daily quota is used up: retrying would only burn requests.
+                retry_statuses=(500, 502, 503, 504),
             )
         except HttpError as exc:
             # Only the status is surfaced: vendor bodies and keys never enter errors or logs.
@@ -160,7 +170,12 @@ class SugraMarketDataAdapter:
             raise SourceUnavailableError(
                 "Sugra transport failure", reason="sugra_transport"
             ) from exc
-        payload = response.json()
+        try:
+            payload = response.json()
+        except HttpError as exc:
+            raise SourceUnavailableError(
+                "Sugra returned invalid JSON", reason="sugra_schema_envelope"
+            ) from exc
         if not isinstance(payload, Mapping):
             raise SourceUnavailableError(
                 "Sugra response is not an object", reason="sugra_schema_envelope"
@@ -171,7 +186,47 @@ class SugraMarketDataAdapter:
             raise SourceUnavailableError(
                 "Sugra response has no data object", reason="sugra_schema_envelope"
             )
+        if meta.get("stale") is True:
+            raise SourceUnavailableError("Sugra serves a stale copy", reason="sugra_stale")
         return data, meta
+
+    def _quote(self, symbol: str) -> tuple[Decimal, datetime]:
+        data, meta = self._get(PATH_QUOTE.format(symbol=urllib.parse.quote(symbol, safe="")))
+        price = _to_decimal(_first(data, _FIELD_PRICE), "price")
+        if price <= 0:
+            raise SourceUnavailableError("Sugra price not positive", reason="sugra_schema_price")
+        market_time = data.get("regularMarketTime")
+        if isinstance(market_time, (int, float)) and not isinstance(market_time, bool):
+            return price, datetime.fromtimestamp(market_time, tz=UTC)
+        return price, _parse_time(market_time or meta.get("data_time"))
+
+    def _expirations(self, symbol: str) -> list[str]:
+        data, _ = self._get(PATH_EXPIRATIONS.format(symbol=urllib.parse.quote(symbol, safe="")))
+        raw = data.get("expirations")
+        today = self._clock().date().isoformat()
+        upcoming = sorted(str(item) for item in raw if str(item) >= today) if isinstance(raw, list) else []
+        if not upcoming:
+            raise SourceUnavailableError(
+                "Sugra lists no expirations", reason="sugra_schema_expirations"
+            )
+        return upcoming
+
+    def _chain(
+        self, symbol: str, expiration: str
+    ) -> list[tuple[Any, OptionRight]]:
+        chain, _ = self._get(
+            PATH_CHAIN.format(
+                symbol=urllib.parse.quote(symbol, safe=""),
+                date=urllib.parse.quote(expiration, safe=""),
+            )
+        )
+        rows: list[tuple[Any, OptionRight]] = []
+        for key, right in (("calls", OptionRight.CALL), ("puts", OptionRight.PUT)):
+            side = chain.get(key)
+            if not isinstance(side, list):
+                raise SourceUnavailableError(f"Sugra chain has no {key}", reason="sugra_schema_chain")
+            rows.extend((row, right) for row in side)
+        return rows
 
     # ------------------------------------------------------------ snapshot
 
@@ -182,39 +237,25 @@ class SugraMarketDataAdapter:
         if not SYMBOL_PATTERN.match(normalized):
             raise ValueError(f"Invalid underlying symbol: {symbol!r}")
 
-        quote_data, quote_meta = self._get(PATH_QUOTE.format(symbol=urllib.parse.quote(normalized)))
-        price = _to_decimal(_first(quote_data, _FIELD_PRICE), "price")
-        if price <= 0:
-            raise SourceUnavailableError("Sugra price not positive", reason="sugra_schema_price")
-        underlying_ts = _parse_time(quote_meta.get("data_time"))
-
-        vix_level, vix_ts, vix_reason = self._vix()
-
-        exp_data, _ = self._get(PATH_EXPIRATIONS.format(symbol=urllib.parse.quote(normalized)))
-        expirations_raw = exp_data.get("expirations")
-        if not isinstance(expirations_raw, list) or not expirations_raw:
+        if self._clock() - as_of > LIVE_TOLERANCE:
             raise SourceUnavailableError(
-                "Sugra lists no expirations", reason="sugra_schema_expirations"
+                "Sugra serves live data only; a historical as_of is not available",
+                reason="sugra_live_only",
             )
+
+        price, underlying_ts = self._quote(normalized)
+        vix_level, vix_ts, vix_reason, vix_source = self._vix()
 
         quotes: list[OptionQuote] = []
         issues: Counter[str] = Counter()
-        for expiration in expirations_raw[:4]:  # bounded request count (free tier budget)
-            chain, _ = self._get(
-                PATH_CHAIN.format(symbol=urllib.parse.quote(normalized)),
-                {"expiry": str(expiration)},
-            )
-            for key, right in (("calls", OptionRight.CALL), ("puts", OptionRight.PUT)):
-                rows = chain.get(key)
-                if not isinstance(rows, list):
-                    raise SourceUnavailableError(
-                        f"Sugra chain has no {key}", reason="sugra_schema_chain"
-                    )
-                for row in rows:
-                    try:
-                        quotes.append(self._map_row(row, normalized, right, price, underlying_ts))
-                    except SourceUnavailableError as exc:
-                        issues[exc.reason] += 1
+        for expiration in self._expirations(normalized)[:MAX_EXPIRATIONS]:
+            for row, right in self._chain(normalized, expiration):
+                try:
+                    quotes.append(self._map_row(row, normalized, right, price, underlying_ts))
+                except SourceUnavailableError as exc:
+                    issues[exc.reason] += 1
+                except ValueError:  # e.g. impossible date or value outside the schema
+                    issues["invalid_contract"] += 1
 
         self.last_diagnostics = {
             "underlying_price": str(price),
@@ -232,30 +273,42 @@ class SugraMarketDataAdapter:
             vix_level=vix_level,
             vix_ts=vix_ts,
             vix_reason=vix_reason,
-            vix_source="sugra:/api/v1/cboe/volatility" if vix_level is not None else None,
+            vix_source=vix_source,
             earnings_events=self._earnings,
         )
 
-    def _vix(self) -> tuple[Decimal | None, datetime | None, str | None]:
-        """Best-effort VIX. A missing index never aborts the snapshot; the reason is recorded."""
+    def _vix(self) -> tuple[Decimal | None, datetime | None, str | None, str | None]:
+        """Best-effort VIX as ``(level, timestamp, reason, source)``.
+
+        A missing index never aborts the snapshot. The index quote is tried first because
+        its fields are documented; the volatility overview is the fallback.
+        """
+        self._vix_fields: list[str] = []
+        try:
+            level, stamp = self._quote("^VIX")
+            return level, stamp, None, "sugra:/api/v2/quotes/^VIX/price"
+        except SourceUnavailableError:
+            pass
         try:
             data, meta = self._get(PATH_VOLATILITY)
         except SourceUnavailableError as exc:
-            return None, None, exc.reason
+            return None, None, exc.reason, None
         indices = data.get("indices")
         if not isinstance(indices, list):
-            return None, None, "sugra_schema_indices"
+            return None, None, "sugra_schema_indices", None
         for item in indices:
-            if isinstance(item, Mapping) and item.get("symbol") == "VIX":
+            if isinstance(item, Mapping) and item.get("symbol") in _VIX_NAMES:
                 try:
                     level = _to_decimal(_first(item, _FIELD_VIX_VALUE), "vix_value")
                     stamp = _parse_time(meta.get("data_time"))
                 except SourceUnavailableError as exc:
-                    return None, None, exc.reason
+                    # Field *names* only, so an operator can report the real schema.
+                    self._vix_fields = sorted(str(k) for k in item if _FIELD_NAME.match(str(k)))
+                    return None, None, exc.reason, None
                 if level <= 0:
-                    return None, None, "sugra_vix_not_positive"
-                return level, stamp, None
-        return None, None, "sugra_vix_missing"
+                    return None, None, "sugra_vix_not_positive", None
+                return level, stamp, None, "sugra:/api/v1/cboe/volatility"
+        return None, None, "sugra_vix_missing", None
 
     def _map_row(
         self,
@@ -307,35 +360,54 @@ class SugraMarketDataAdapter:
         """Read-only checks for ``doctor``. Never includes the key."""
         normalized = symbol.strip().upper()
         results: list[EndpointProbe] = []
-        checks: list[tuple[str, Callable[[], str]]] = [
-            ("quote", lambda: self._probe_quote(normalized)),
-            ("options expirations", lambda: self._probe_expirations(normalized)),
-            ("volatility index (VIX)", self._probe_vix),
-        ]
-        for name, check in checks:
+        expirations: list[str] = []
+
+        def quote() -> str:
+            price, stamp = self._quote(normalized)
+            return f"{normalized} {price} (Stand {stamp.isoformat()})"
+
+        def listing() -> str:
+            expirations.extend(self._expirations(normalized))
+            return f"{len(expirations)} expirations"
+
+        def chain() -> str:
+            if not expirations:
+                raise SourceUnavailableError("no expirations", reason="sugra_schema_expirations")
+            price, stamp = Decimal("1"), self._clock()
+            rows = self._chain(normalized, expirations[0])
+            usable = 0
+            for row, right in rows:
+                try:
+                    self._map_row(row, normalized, right, price, stamp)
+                    usable += 1
+                except (SourceUnavailableError, ValueError):
+                    pass
+            if not usable:
+                raise SourceUnavailableError(
+                    "no usable contracts", reason="no_usable_option_quotes"
+                )
+            return f"{usable}/{len(rows)} Kontrakte mit bid/ask ({expirations[0]})"
+
+        def vix() -> str:
+            level, _ts, reason, _source = self._vix()
+            if level is None:
+                detail = reason or "vix"
+                if self._vix_fields:
+                    detail += f" (Felder der Antwort: {', '.join(self._vix_fields)})"
+                raise SourceUnavailableError("VIX unavailable", reason=detail)
+            return f"VIX {level}"
+
+        for name, check in (
+            ("quote", quote),
+            ("options expirations", listing),
+            ("options chain", chain),
+            ("volatility index (VIX)", vix),
+        ):
             try:
                 results.append(EndpointProbe(name, True, check()))
             except SourceUnavailableError as exc:
                 results.append(EndpointProbe(name, False, exc.reason))
         return results
-
-    def _probe_quote(self, symbol: str) -> str:
-        data, meta = self._get(PATH_QUOTE.format(symbol=urllib.parse.quote(symbol)))
-        price = _to_decimal(_first(data, _FIELD_PRICE), "price")
-        return f"{symbol} {price} (data_time {_parse_time(meta.get('data_time')).isoformat()})"
-
-    def _probe_expirations(self, symbol: str) -> str:
-        data, _ = self._get(PATH_EXPIRATIONS.format(symbol=urllib.parse.quote(symbol)))
-        expirations = data.get("expirations")
-        if not isinstance(expirations, list) or not expirations:
-            raise SourceUnavailableError("no expirations", reason="sugra_schema_expirations")
-        return f"{len(expirations)} expirations"
-
-    def _probe_vix(self) -> str:
-        level, _ts, reason = self._vix()
-        if level is None:
-            raise SourceUnavailableError(f"VIX unavailable ({reason})", reason=reason or "vix")
-        return f"VIX {level}"
 
 
 def _count(value: Any) -> int:

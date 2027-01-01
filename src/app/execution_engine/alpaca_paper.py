@@ -53,6 +53,13 @@ STATUS_MAP = {
     "accepted": ExecutionStatus.SUBMITTED,
     "pending_new": ExecutionStatus.SUBMITTED,
     "pending_replace": ExecutionStatus.SUBMITTED,
+    # Still live (or not yet settled) at the broker: keep tracking, never re-submit.
+    "pending_cancel": ExecutionStatus.SUBMITTED,
+    "accepted_for_bidding": ExecutionStatus.SUBMITTED,
+    "done_for_day": ExecutionStatus.SUBMITTED,
+    "stopped": ExecutionStatus.SUBMITTED,
+    "suspended": ExecutionStatus.SUBMITTED,
+    "calculated": ExecutionStatus.SUBMITTED,
     "partially_filled": ExecutionStatus.PARTIALLY_FILLED,
     "filled": ExecutionStatus.FILLED,
     # The superseded order of a PATCH-replace is terminal for its old id.
@@ -523,10 +530,25 @@ class AlpacaPaperBrokerAdapter:
             return by_client
         raise KeyError(order_id)
 
+    def register_intent(self, order_id: str, intent: TradeIntent) -> None:
+        """Re-attach a persisted intent so a new process can map the order's fills."""
+        self._intents.remember(order_id, intent)
+
     def get_order(self, order_id: str) -> BrokerOrderResult:
         payload = self._resolve_order(order_id)
         broker_id = str(payload["id"])
         intent = self._intents.get(broker_id)
+        # "replaced" is not cancelled: follow the chain to the order that is live now.
+        for _ in range(20):
+            successor = payload.get("replaced_by")
+            if str(payload.get("status") or "").lower() != "replaced" or not successor:
+                break
+            payload = self._resolve_order(str(successor))
+            broker_id = str(payload["id"])
+        if intent is not None:
+            self._intents.remember(broker_id, intent)
+        else:
+            intent = self._intents.get(broker_id)
         if intent is None:
             # Reconciliation in a fresh process has no original intent to map fills
             # against.  Report the status honestly instead of inventing fill prices.
