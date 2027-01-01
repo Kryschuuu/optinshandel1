@@ -14,6 +14,7 @@ from app import __version__
 from app.audit_monitor import AuditLog, JsonlAuditLog
 from app.config import Settings
 from app.execution_engine import ExecutionEngine, create_broker_adapter
+from app.journal import render_journal, trades_csv
 from app.kill_switch_file import sync_kill_switch, write_kill_switch
 from app.paper_bot import status_path
 from app.research_agent import ResearchAgent
@@ -41,6 +42,17 @@ def create_app(
     kill_switch = KillSwitch()
     sync_kill_switch(settings.kill_switch_path, kill_switch)
     risk_gate = RiskGate(settings.risk_config(), kill_switch=kill_switch)
+    mirrored = {"file": False}
+
+    def follow_kill_switch_file() -> None:
+        """The live TUI and this API share one file; keep the in-memory switch in step."""
+        present = Path(settings.kill_switch_path).exists()
+        if mirrored["file"] and not present and kill_switch.active:
+            kill_switch.reset(actor="kill_switch_file", confirmation="MANUAL_RESET")
+        sync_kill_switch(settings.kill_switch_path, kill_switch)
+        mirrored["file"] = present
+
+    follow_kill_switch_file()
     # Explicit configuration only: 'mock'/'sandbox' keeps the in-memory broker;
     # 'alpaca' requires paper keys and hard paper-host guards.
     broker = create_broker_adapter(settings.broker_adapter, settings)
@@ -136,12 +148,14 @@ def create_app(
 
     @application.get("/api/v1/kill-switch")
     def kill_switch_status() -> JSONResponse:
+        follow_kill_switch_file()
         return JSONResponse(kill_switch.snapshot())
 
     @application.post("/api/v1/kill-switch/activate")
     def activate_kill_switch(command: KillSwitchCommand) -> JSONResponse:
         snapshot = kill_switch.activate(command.reason, actor=command.actor)
         write_kill_switch(settings.kill_switch_path, snapshot)
+        mirrored["file"] = True
         audit.append(
             "kill_switch.activated",
             {"reason": command.reason, "actor": command.actor},
@@ -166,6 +180,24 @@ def create_app(
     @application.get("/api/v1/audit/events")
     def audit_events() -> JSONResponse:
         return JSONResponse([event.model_dump(mode="json") for event in audit.list_events()])
+
+    @application.get("/journal", response_class=HTMLResponse)
+    def journal(refresh: int | None = None) -> str:
+        """Trading journal, rendered live from the saved session (read-only)."""
+        seconds = max(refresh, 5) if refresh else None
+        return render_journal(settings, refresh_seconds=seconds)
+
+    @application.get("/journal.csv")
+    def journal_csv() -> PlainTextResponse:
+        try:
+            data = json.loads(Path(settings.paper_state_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        return PlainTextResponse(
+            trades_csv(data),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="handelsbuch.csv"'},
+        )
 
     @application.get("/api/v1/radar")
     def radar_report() -> JSONResponse:

@@ -111,6 +111,9 @@ class Settings(BaseSettings):
     paper_initial_equity: Decimal = Field(default=Decimal("10000"), gt=0)
     # Maximum loss per new trade; unset = equity * risk_max_risk_per_trade_pct.
     paper_risk_budget: Decimal | None = Field(default=None, gt=0)
+    journal_path: str = "var/reports/journal.html"
+    # Rewrite the journal file after every bot/radar account step.
+    journal_auto: bool = True
     radar_path: str = "var/radar.json"
     radar_forex: str = (
         "EURUSD,GBPUSD,USDJPY,USDCHF,AUDUSD,USDCAD,NZDUSD,EURGBP,EURJPY,EURCHF"

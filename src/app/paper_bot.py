@@ -12,6 +12,7 @@ from pathlib import Path
 from app.config import Settings
 from app.data_layer.base import MarketDataAdapter, SourceUnavailableError
 from app.data_layer.enrich import enrich_snapshot
+from app.journal import write_journal
 from app.kill_switch_file import sync_kill_switch
 from app.paper_session import PaperSession, PaperSessionEvent
 from app.schemas import MarketSnapshot
@@ -119,7 +120,16 @@ class PaperBot:
             f"{self.session.equity:.2f}",
             snapshot.source,
         )
+        self._write_journal()
         return event
+
+    def _write_journal(self) -> None:
+        if not self.settings.journal_auto:
+            return
+        try:
+            write_journal(self.settings, state_path=self.state_path)
+        except Exception as exc:  # noqa: BLE001 - a report must never stop the bot
+            self.log(f"Journal konnte nicht geschrieben werden: {exc}")
 
     def note(self, message: str) -> None:
         """Status line for the dashboard without an account step."""

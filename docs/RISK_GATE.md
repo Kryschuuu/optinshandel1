@@ -37,30 +37,22 @@ Earnings-Ereignisse werden nach Underlying-Symbol matched. Ein unbestätigtes Er
 
 `KillSwitch.activate(reason, actor=...)` setzt den globalen Zustand. Jede weitere Evaluation wird zu `BLOCK` mit `KILL_SWITCH_ACTIVE`; Drawdown-/Daily-Loss-Kill-Switches setzen zusätzlich `kill_switch_active=true` in der Decision.
 
-`KillSwitch.reset()` verlangt `confirmation="MANUAL_RESET"`. Die API auditiert Aktivierung und Reset. Ein Reset ist eine manuelle Operator-Entscheidung nach Incident-Review, kein automatischer Recovery-Mechanismus.
+`KillSwitch.reset()` verlangt `confirmation="MANUAL_RESET"`. Die API auditiert Aktivierung und Reset.
 
-## Fractional Kelly
+Für getrennte Prozesse gilt die Datei `OPTINSHANDEL_KILL_SWITCH_PATH` (Standard `var/kill_switch.json`): Dashboard, `bot`, `radar` und der Monitor `tui --live` lesen sie; ihr Vorhandensein bedeutet „aktiv“. Der Monitor schreibt keinen Audit-Eintrag. `paper` und das Replay-`tui` beachten die Datei nicht. Ein Reset ist eine manuelle Operator-Entscheidung nach Incident-Review, kein automatischer Recovery-Mechanismus.
 
-```text
-b = avg_win / avg_loss
-raw = win_rate - (1 - win_rate) / b
-kelly = min(max(raw, 0), kelly_cap)
-fractional = kelly * fractional_setting
-budget = min(equity * fractional, max_risk_per_trade)
-units = floor(budget / (avg_loss * contract_multiplier))
-```
+## Positionsgröße
 
-`avg_win` und `avg_loss` sind pro Contract in Konto-Währung. Negative Expectancy und ungültige Eingaben liefern null Contracts. Das Ergebnis ist kein Versprechen positiver Expectancy.
+Die Menge bestimmt die Strategie aus dem Risikobudget (ganze Kontrakte), siehe [STRATEGIES.md](STRATEGIES.md). Ein früheres Fractional-Kelly-Modul wurde entfernt; die Variablen `OPTINSHANDEL_RISK_KELLY_FRACTION` und `…_MAX_KELLY_FRACTION` haben keine Wirkung auf die Menge.
 
 ## Testmatrix
 
-Die Tests in `tests/test_risk_gate.py`, `tests/test_sizing.py` und `tests/test_kill_switch.py` decken unter anderem ab:
+Die Tests in `tests/test_risk_gate.py` und `tests/test_kill_switch.py` decken unter anderem ab:
 
 - fehlende Account-/Regime-/Quote-Daten;
-- incomplete und stale Snapshots;
-- Earnings innerhalb/außerhalb des Fensters;
+- unvollständige und veraltete Snapshots;
+- Earnings innerhalb und außerhalb des Fensters;
 - Daily-Loss-Lockout und Drawdown-Kill-Switch;
-- verbotene Agenten-Loops und Metadaten-Loops;
+- verbotene Agenten-Loops;
 - Spread-, Liquiditäts-, Invalid-Quote- und Capital-Grenzen;
-- Kelly-Clamp, negative Expectancy und ungültige Statistiken;
-- globales Aktivieren/Reset des Kill-Switches.
+- Aktivieren und Zurücksetzen des Kill-Switches.

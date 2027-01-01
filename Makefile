@@ -1,4 +1,4 @@
-.PHONY: install test lint demo backtest shadow serve paper paper-costs tui bot bot-fresh radar radar-fresh radar-watch doctor \
+.PHONY: install test lint demo backtest shadow serve paper paper-costs tui bot bot-fresh radar radar-fresh radar-watch journal tui-live help doctor \
 	smoke-live smoke-massive smoke-polygon smoke-alpaca-paper
 
 # Interpreter resolution: the active virtualenv first (so `make` and `python -m app`
@@ -67,6 +67,21 @@ radar-fresh:
 # Observe only: no orders, the paper account stays untouched.
 radar-watch:
 	$(PY) -m app radar --watch-only
+
+# ---- Trading journal: make journal [NOTE="Text"] -> var/reports/journal.html + .csv
+journal:
+	$(PY) -m app journal --csv $(if $(NOTE),--note "$(NOTE)")
+
+# Terminal monitor of the running bot/radar.
+tui-live:
+	$(PY) -m app tui --live
+
+help:
+	@echo "Einrichten:  install | test | lint | doctor"
+	@echo "Handeln:     bot | bot-fresh | radar | radar-fresh | radar-watch"
+	@echo "Ansehen:     serve (Dashboard :8000) | tui-live | journal [NOTE=\"Text\"]"
+	@echo "Üben:        demo | paper | paper-costs | tui | backtest | shadow"
+	@echo "Details:     docs/BEFEHLE.md"
 
 # ---- Opt-in, env-gated, READ-ONLY live smoke (never part of `make test`) ----
 # Requires OPTINSHANDEL_LIVE_SMOKE=1 plus the vendor key(s) in the environment.

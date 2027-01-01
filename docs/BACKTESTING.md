@@ -83,7 +83,9 @@ Handrechnung (Beispiel `examples/my_snapshots.json`, Entry Bid 1.80, Exit Ask 0.
 | `--slippage-bps 100` | 178.20 | −44.44 | 133.76 | 0 | 2.24 |
 | beides | 177.20 | −45.44 | 131.76 | 2.00 | 2.24 |
 
-Die Werte stehen als Tests in `tests/test_paper_costs.py`. Margin (`margin_used`) ist die Summe der `max_loss` offener Positionen (`margin_basis=ALPHA_MAX_LOSS_APPROXIMATION`), **keine** SPAN-/Portfolio-Margin. Partial Fills werden nicht modelliert. Der Sandbox-Broker hält Orders nur im Speicher. Mit `--broker alpaca` (Alpaca Paper, Keys aus der Umgebung) und `--feed massive` (Massive REST, `MASSIVE_API_KEY`; früher Polygon.io, `--feed polygon` bleibt als Alias) laufen echte Paper-Kurse und Paper-Orders; beides ist opt-in und ohne Keys fail-closed (siehe [ADAPTERS](ADAPTERS.md)). Die TUI (`app tui`, braucht `pip install -e '.[tui]'`) steuert dieselbe Session interaktiv: `s` Step, `p` Play/Pause, `r` Reset, `k` Kill-Switch, `q` Quit.
+Die Werte stehen als Tests in `tests/test_paper_costs.py`. Margin (`margin_used`) ist die Summe der `max_loss` offener Positionen (`margin_basis=ALPHA_MAX_LOSS_APPROXIMATION`), **keine** SPAN-/Portfolio-Margin. Partial Fills werden nicht modelliert. Der Sandbox-Broker hält Orders nur im Speicher. Mit `--broker alpaca` (Alpaca Paper, Keys aus der Umgebung) und `--feed massive` (Massive REST, `MASSIVE_API_KEY`; früher Polygon.io, `--feed polygon` bleibt als Alias) laufen echte Paper-Kurse und Paper-Orders; beides ist opt-in und ohne Keys fail-closed (siehe [ADAPTERS](ADAPTERS.md)). Die TUI (`app tui`, braucht `pip install -e '.[tui]'`) steuert dieselbe Session interaktiv: `s` Step, `p` Play/Pause, `r` Reset, `k` Kill-Switch, `q` Quit. Den laufenden Bot zeigt `app tui --live` ([DASHBOARD_UND_TUI.md](DASHBOARD_UND_TUI.md)).
+
+Standardstrategie von `backtest` und `shadow` ist `playbook3535`, von `paper`, `tui`, `bot` und `radar` `putspread`.
 
 ## Forschung-Guardrails
 

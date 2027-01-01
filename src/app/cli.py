@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+import webbrowser
 from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -33,6 +35,7 @@ from app.execution_engine import (
     BrokerTimeout,
     create_broker_adapter,
 )
+from app.journal import add_note, trades_csv, write_journal
 from app.market_watch import BarSource
 from app.paper_bot import PaperBot, build_strategy, status_path
 from app.paper_session import PaperSession
@@ -249,6 +252,24 @@ def _radar(args) -> None:
             print("Radar beendet; Stand ist gespeichert.")
     finally:
         audit.close()
+
+
+def _journal(args) -> None:
+    """Write the trading journal (HTML, optionally CSV) from the saved session."""
+    settings = get_settings()
+    state = Path(args.state or settings.paper_state_path)
+    if args.note:
+        add_note(state, args.note)
+        print("Notiz gespeichert.")
+    path = write_journal(settings, state_path=state, output=args.output, audit_path=args.audit)
+    print(f"Journal geschrieben: {path.resolve()}")
+    if args.csv:
+        data = json.loads(state.read_text(encoding="utf-8")) if state.is_file() else {}
+        target = path.with_suffix(".csv")
+        target.write_text(trades_csv(data), encoding="utf-8-sig")
+        print(f"Handelsbuch als CSV: {target.resolve()}")
+    if args.open:
+        webbrowser.open(path.resolve().as_uri())
 
 
 def _resume(session: PaperSession, path: str) -> None:
@@ -475,6 +496,14 @@ def _doctor(args) -> None:
 
 
 def _tui(args) -> None:
+    if args.live:
+        try:
+            from app.tui_live import LiveMonitorApp
+        except ImportError as exc:
+            print("error: TUI requires 'textual': pip install -e '.[tui]'", file=sys.stderr)
+            raise SystemExit(1) from exc
+        LiveMonitorApp(get_settings()).run()
+        return
     _apply_paper_defaults(args)
     run_kwargs = _run_args(args)
     interval = _float_arg(args.interval, "--interval", minimum=0.001)
@@ -629,6 +658,14 @@ def build_parser() -> argparse.ArgumentParser:
     radar.add_argument("--audit", default="var/audit/paper.sqlite3")
     radar.add_argument("--watch-only", action="store_true", help="Observe, never trade")
     radar.set_defaults(func=_radar)
+    journal = subparsers.add_parser("journal", help="Write the trading journal report")
+    journal.add_argument("--output", help="Default: OPTINSHANDEL_JOURNAL_PATH")
+    journal.add_argument("--state", help="Default: OPTINSHANDEL_PAPER_STATE_PATH")
+    journal.add_argument("--audit", default="var/audit/paper.sqlite3")
+    journal.add_argument("--note", help="Add a personal note before writing the report")
+    journal.add_argument("--csv", action="store_true", help="Also write the trades as CSV")
+    journal.add_argument("--open", action="store_true", help="Open the report in the browser")
+    journal.set_defaults(func=_journal)
     tui = subparsers.add_parser(
         "tui", help="Interactive terminal UI for a paper session (requires textual)"
     )
@@ -638,6 +675,9 @@ def build_parser() -> argparse.ArgumentParser:
     tui.add_argument("--risk-budget")
     tui.add_argument("--base-quantity", default="1")
     tui.add_argument("--interval", default="0.8", help="Autoplay seconds per snapshot")
+    tui.add_argument(
+        "--live", action="store_true", help="Monitor the running bot/radar instead of replaying"
+    )
     tui.set_defaults(func=_tui)
     return parser
 

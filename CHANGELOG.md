@@ -2,6 +2,25 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.10] - 2027-01-01
+
+### Added
+
+- Trading-Journal: `make journal` / `python -m app journal` (HTML mit Grafiken, CSV, Notizen), `GET /journal` (optional selbstaktualisierend), `GET /journal.csv`, automatisches Schreiben durch `bot`/`radar` (`OPTINSHANDEL_JOURNAL_PATH`, `OPTINSHANDEL_JOURNAL_AUTO`).
+- Terminal-Monitor für den laufenden Bot/Radar: `python -m app tui --live` (`make tui-live`).
+- `make help`; Dashboard-Links zum Journal und zum Markt-Radar.
+- Handelsbuch speichert Basiswert, Legs, Menge, maximalen Verlust und Ausstiegsgrund.
+- Dokumentation: Glossar, Befehlsübersicht, Dashboard/TUI, Journal, Dokumentationsindex.
+
+### Changed
+
+- Anleitung und README neu geschrieben; alle übrigen Dokumente auf den aktuellen Stand gebracht.
+
+### Fixed
+
+- Die API übernimmt einen Kill-Switch, der außerhalb des Dashboards aufgehoben wurde.
+- Doku-Verweise auf entfernte Funktionen (Fractional Kelly) entfernt.
+
 ## [0.1.0-alpha.9] - 2027-01-01
 
 ### Added
@@ -123,7 +142,7 @@ Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/)
 
 ### Known limits (not fixed in this release)
 
-- Massive liefert kein `iv_20d_hv_ratio` und keinen `tail_risk_score`. Die eingebauten Strategien handeln deshalb im Live-Paper-Lauf **nicht** (`MISSING_OR_INCOMPLETE_REGIME`). Die Entscheidung über die Regime-Quelle steht aus, siehe [docs/ANLEITUNG.md](docs/ANLEITUNG.md#6-offene-entscheidung-regime-eingaben).
+- Massive liefert kein `iv_20d_hv_ratio` und keinen `tail_risk_score`. Die eingebauten Strategien handeln deshalb im Live-Paper-Lauf **nicht** (`MISSING_OR_INCOMPLETE_REGIME`). Die Entscheidung über die Regime-Quelle steht aus, siehe [docs/ANLEITUNG.md](docs/ANLEITUNG.md).
 - Der Kill-Switch im Dashboard wirkt nur auf den API-Prozess und stoppt keinen `paper`-Lauf. Offen, siehe Anleitung Abschnitt 5.
 - Kein Downloader für historische Massive-Daten; Backtests laufen auf Snapshot-Dateien.
 - Live-Verifikation gegen Massive und Alpaca Paper steht aus (keine Netzwerkverbindung und keine Keys in der Entwicklungsumgebung). `make doctor` und `make smoke-massive` sind dafür vorgesehen.

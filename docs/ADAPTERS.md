@@ -1,12 +1,12 @@
 # Adapter-Verträge
 
-Stand `0.1.0-alpha.5`. Jede Kategorie hat **genau eine** echte Implementierung; alle anderen Namen sind reserviert und werfen einen actionable Fehler. Die Auswahl erfolgt explizit über Konfiguration, nie implizit.
+Stand `0.1.0-alpha.10`. Marktdaten: `massive`, `sugra`, `yahoo` (dazu `mock` und die Rotation `auto`). Broker: `sandbox`, `alpaca`. Alle anderen Namen sind reserviert und werfen einen actionable Fehler. Die Auswahl erfolgt explizit über Konfiguration, nie implizit.
 
 ## Übersicht
 
 | Kategorie | Schalter | Implementierung | Keys (nur Umgebung) | Netzwerk in Tests |
 |---|---|---|---|---|
-| Marktdaten | `OPTINSHANDEL_DATA_ADAPTER` (`mock` Default) | `mock`, `massive` (früher Polygon.io; `polygon` als Legacy-Name) | `MASSIVE_API_KEY` (Legacy: `POLYGON_API_KEY`) | nein (Fixtures/Fakes) |
+| Marktdaten | `OPTINSHANDEL_DATA_ADAPTER` (`mock` Default) | `mock`, `massive` (früher Polygon.io; `polygon` als Legacy-Name), `sugra`, `yahoo`, `auto` | `MASSIVE_API_KEY` (Legacy: `POLYGON_API_KEY`), `SUGRA_API_KEY` | nein (Fixtures/Fakes) |
 | Broker | `OPTINSHANDEL_BROKER_ADAPTER` (`sandbox`/`mock` Default) | `sandbox`, `alpaca` (Alpaca Paper) | `ALPACA_PAPER_API_KEY`, `ALPACA_PAPER_API_SECRET` | nein (Fake-Transport) |
 
 Reservierte Namen (nicht implementiert): Marktdaten `flashalpha`, `orats`, `thetadata`, `cboe`; Broker `ibkr` (IBKR Paper DU, Follow-up), `tradier`, `tastytrade`, `tradestation`, `schwab`.
@@ -55,7 +55,7 @@ Alle Requests tragen den Key als Query-Parameter `apiKey` (nie in Logs, Fehlerme
 - Keine Chain ohne gültige Quotes → `MassiveDataError` mit den häufigsten Überspring-Gründen.
 - Je nach Massive-Plan können Daten verzögert sein (`timeframe: DELAYED`). Der Adapter wertet dieses Feld noch nicht aus; das Plan-Level gehört daher in den Betriebsprozess.
 
-**Regime-Grenzen.** Massive liefert **kein** `iv_20d_hv_ratio`, **keinen** `tail_risk_score` und **keinen** Vorwärts-Earnings-Kalender. Diese Felder bleiben `None`; das Regime ist `DataQuality.INCOMPLETE`. Die eingebauten Strategien (`playbook3535`, `amp122`) und das Risk-Gate handeln damit fail-closed und melden `MISSING_OR_INCOMPLETE_REGIME`. Ein Live-Lauf mit Massive allein erzeugt deshalb **keine Orders**. Ein Betreiber kann die fehlenden Felder über einen deterministischen `regime_provider` oder eine Regime-Datei liefern. Das ist eine offene Produktentscheidung, siehe [docs/ANLEITUNG.md](ANLEITUNG.md#6-offene-entscheidung-regime-eingaben).
+**Regime-Grenzen.** Massive liefert **kein** `iv_20d_hv_ratio`, **keinen** `tail_risk_score` und **keinen** Vorwärts-Earnings-Kalender. Diese Felder bleiben `None`; das Regime ist `DataQuality.INCOMPLETE`. Die eingebauten Strategien (`playbook3535`, `amp122`) und das Risk-Gate handeln damit fail-closed und melden `MISSING_OR_INCOMPLETE_REGIME`. Ein Live-Lauf mit Massive allein erzeugt deshalb **keine Orders**. Der Befehl `bot` (und `radar`) ergänzt sie: Delta per Black-Scholes, IV/HV aus ATM-IV und Yahoo-Tagesschlusskursen, Tail-Risk aus `OPTINSHANDEL_PAPER_TAIL_RISK_SCORE` (`data_layer/enrich.py`). `paper` tut das nicht.
 
 **Transport.** Timeout `OPTINSHANDEL_VENDOR_TIMEOUT_SECONDS` (Default 5), Retries `OPTINSHANDEL_VENDOR_MAX_RETRIES` (Default 3) mit exponentiellem Backoff auf 429/5xx und Transportfehler; sonstige 4xx sofort Fehler. Cross-Host-Redirects werden verweigert.
 
@@ -170,7 +170,7 @@ Ein Agent oder ein Mode-Override kann diese Gates nicht ersetzen. Tiny-Live und 
 
 `AuditLog` kann durch JSONL, SQLite, Memory oder einen Postgres-Adapter implementiert werden. Automatisches Alerting (Logging-/Webhook-Sinks) wurde entfernt; Benachrichtigung läuft über Dashboard, `/health*`, `/metrics` und die Audit-Events. ZeroMQ/WebSocket-Alerts sind Extensions.
 
-## Alpaca Paper: Diagnose und Fehlercodes (0.1.0-alpha.3)
+## Alpaca Paper: Diagnose und Fehlercodes
 
 Ablauf eines Laufs mit `--broker alpaca --data <echte Snapshots>`:
 

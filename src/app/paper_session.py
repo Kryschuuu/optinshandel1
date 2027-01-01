@@ -106,6 +106,7 @@ class PaperSessionEvent(AppModel):
     execution_status: str | None = None
     intent_id: str | None = None
     detail: str = ""
+    symbol: str | None = None
 
 
 class PaperTrade(AppModel):
@@ -125,6 +126,12 @@ class PaperTrade(AppModel):
     entry_fees: Decimal = Decimal("0")
     exit_fees: Decimal = Decimal("0")
     slippage_cost: Decimal = Decimal("0")
+    # Journal details; empty for trades recorded before 0.1.0-alpha.10.
+    underlying: str | None = None
+    legs: list[str] = Field(default_factory=list)
+    quantity: Decimal | None = None
+    max_loss: Decimal | None = None
+    exit_reason: str | None = None
 
 
 class PaperPosition(AppModel):
@@ -555,6 +562,7 @@ class PaperSession:
             if self._peak_equity > 0
             else Decimal("0")
         )
+        event.symbol = snapshot.symbol
         self._events.append(event)
         if event.execution_status == ExecutionStatus.ERROR.value:
             # Broker/transport failure: nothing was booked. Leave the snapshot
@@ -832,6 +840,16 @@ class PaperSession:
                 entry_fees=position.entry_fees,
                 exit_fees=valuation.fees,
                 slippage_cost=position.entry_slippage + valuation.slippage_cost,
+                underlying=position.intent.legs[0].underlying_symbol,
+                legs=[
+                    f"{leg.action.value} {leg.right.value} {leg.strike} {leg.expiration}"
+                    for leg in position.intent.legs
+                ],
+                quantity=position.intent.legs[0].quantity,
+                max_loss=position.intent.max_loss,
+                exit_reason=(
+                    "Verfall" if report.report_id.startswith("paper-expiry-") else "Gewinnziel"
+                ),
             )
         )
         self._position = None

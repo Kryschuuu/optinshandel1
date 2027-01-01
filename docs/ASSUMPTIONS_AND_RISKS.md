@@ -26,11 +26,20 @@
 ## Execution und Sicherheit
 
 - Default ist Shadow. Live ist nicht mit dieser Alpha freigegeben.
-- Echte Broker-SDKs sind nicht implementiert; Protocols und Sandbox sind die aktuelle Grenze.
+- Implementiert sind der Sandbox-Broker und ein Alpaca-**Paper**-Adapter. Es gibt keinen Live-Broker.
 - API-Authentifizierung muss extern bereitgestellt werden; kein öffentlicher Live-Endpunkt.
 - JSONL/SQLite Hash-Chain ist nicht WORM. Host, Secrets, Backup und Zugriffskontrollen sind kritisch.
 - Timeout/Reprice/Reconciliation müssen mit jedem echten Broker Adapter getestet werden.
 - Es gibt keine garantierte Rendite, kein risikofreies Trading und keine Anlageberatung.
+
+## Paper-Bot, Radar und Journal
+
+- Delta und IV/HV sind Näherungen; Yahoo ist inoffiziell und verzögert.
+- Der Tail-Risk-Score ist eine Einschätzung des Betreibers, keine Messung.
+- Fills zum Limit, keine Gebühren und keine Slippage beim Bot: Ergebnisse sind optimistisch.
+- Kein Stop-Loss, kein Assignment; Überwachung nur, solange der Prozess läuft.
+- Radar-Signale beschreiben vergangene Kurse.
+- Journal-Kennzahlen sind bei weniger als 30 Trades nicht aussagekräftig.
 
 ## Betrieb
 

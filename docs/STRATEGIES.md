@@ -1,6 +1,29 @@
 # Referenz-Strategien
 
-Beide Strategien sind deterministische Intent-Fabriken. Sie liefern keine Orders und machen keine Live-Aussagen über Profitabilität. Die finale Freigabe erfolgt ausschließlich durch `RiskGate` und die Execution-Modus-Gates.
+Es gibt drei Strategien: `putspread` (Standard für Paper-Handel), `playbook3535` (Standard für `backtest`/`shadow`) und `amp122`. Alle sind deterministische Intent-Fabriken. Sie liefern keine Orders und machen keine Live-Aussagen über Profitabilität. Die finale Freigabe erfolgt ausschließlich durch `RiskGate` und die Execution-Modus-Gates.
+
+## PutSpreadStrategy (`putspread`)
+
+Bull-Put-Spread mit begrenztem Verlust, gedacht für kleine Konten. Erklärung für Einsteiger: [GLOSSAR.md](GLOSSAR.md#beispiel-bull-put-spread).
+
+### Struktur und Filter
+
+- SELL Put mit Delta nahe 0,35; BUY Put mit gleichem Verfall, möglichst 5 USD tiefer (`OPTINSHANDEL_PAPER_SPREAD_WIDTH`).
+- Regime vollständig, `iv_20d_hv_ratio >= 1.0`, `tail_risk_score <= 0.80`.
+- Netto-Prämie (`short.bid - long.ask`) größer 0 und kleiner als die Breite.
+
+### Menge
+
+```text
+loss_per_contract = (breite - credit) * 100
+quantity = min(base_quantity, floor(risk_budget / loss_per_contract), floor(cash / loss_per_contract))
+```
+
+Unter einem Kontrakt: kein Trade (`RISK_BUDGET`). `max_loss = capital_at_risk = quantity * loss_per_contract`.
+
+### Ausstieg
+
+GTC-Gewinnziel 65 % der Prämie. Kein Stop-Loss, kein Rollen. Nach Verfall Abrechnung zum inneren Wert. Nicht modelliert: Assignment, Early Exercise, Pin-Risk.
 
 ## Amp122CampaignStrategy
 
@@ -22,6 +45,8 @@ Die Auswahl ist deterministisch nach Delta-Abstand, Expiration, Strike und Symbo
 Fehlende `iv_20d_hv_ratio` oder `tail_risk_score`, Tail Score über `0.60` sowie STRESS/CRASH/SPIKE-Regime blockieren den Build. Missing Quotes liefern einen expliziten Grund statt eines erfundenen Legs.
 
 ### Wichtige Alpha-Annahme
+
+Alpaca nimmt höchstens vier Legs an; `amp122` (fünf Legs) wird dort abgelehnt.
 
 `max_loss` und `capital_at_risk` sind ein Risk-Budget-Cap für Sandbox, nicht die echte Worst-Case- oder Margin-Berechnung eines Brokers. Vor Tiny-Live muss ein Adapter diese Werte mit echten Kontrakt-/Margin-Regeln validieren.
 
@@ -61,4 +86,4 @@ Beispiel für einen Short-Put mit Entry-Credit 180: Ziel-Exit-Cost = `180 * (1 -
 - Delta kann sich vor Verfall ändern; die Intent-Fabrik ist kein dynamisches Rebalancing-System.
 - Liquidität, Gap-Risiko, Assignment, Early Exercise, Corporate Actions und Broker-Spezifikationen müssen separat validiert werden.
 - Keine Strategie ist als „sicher“ oder mit garantiertem ROI ausgewiesen.
-- Live-Nutzung erfordert die im README beschriebene manuelle Promotion und einen geprüften BrokerAdapter.
+- Live-Nutzung erfordert die in [RUNBOOK.md](RUNBOOK.md) beschriebene manuelle Promotion und einen geprüften BrokerAdapter.
