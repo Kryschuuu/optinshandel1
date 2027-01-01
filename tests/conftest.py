@@ -175,3 +175,4 @@ def _hermetic_settings(monkeypatch, tmp_path):
     # Never touch the developer's real paper session or radar report in var/.
     monkeypatch.setenv("OPTINSHANDEL_PAPER_STATE_PATH", str(tmp_path / "paper_state.json"))
     monkeypatch.setenv("OPTINSHANDEL_RADAR_PATH", str(tmp_path / "radar.json"))
+    monkeypatch.setenv("OPTINSHANDEL_JOURNAL_PATH", str(tmp_path / "journal.html"))

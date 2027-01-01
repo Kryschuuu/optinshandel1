@@ -1,91 +1,172 @@
-# Anleitung: Dashboard, Live-Paper-Trading und Backtests
+# Anleitung von Anfang an
 
-Stand: `0.1.0-alpha.5`. Diese Anleitung ist für den Betrieb auf deinem eigenen Rechner gedacht. Alle Befehle werden **aus dem Repo-Stammverzeichnis** ausgeführt (dort, wo `Makefile`, `pyproject.toml` und `.env.example` liegen).
+Stand `0.1.0-alpha.10`. Für alle, die das Projekt zum ersten Mal benutzen. Vorkenntnisse sind nicht nötig.
 
-> **Wichtig vorab**
-> - Diese Software handelt **nur im Paper-Modus**. Es gibt keine Live-Order-Funktion. Die Live-Gates (`live_approved`, Freigabe-Referenz, Notional-Cap) sind unverändert und bleiben aus.
-> - Keys gehören in eine **nicht versionierte** `.env` im Repo-Root oder in deine Shell-Umgebung. Die `.env` steht in `.gitignore`. Keys nie in Befehlen, Logs, Snapshot-Dateien oder Chats posten.
-> - Die Alpha-API hat **keine Authentifizierung**. Lokal daher nur auf `127.0.0.1` binden (siehe Abschnitt 2).
+Weitere Dokumente: [Befehle](BEFEHLE.md) · [Dashboard und TUI](DASHBOARD_UND_TUI.md) · [Trading-Journal](JOURNAL.md) · [Glossar](GLOSSAR.md)
+
+> - Das Projekt handelt **nur mit Spielgeld** (Paper). Es gibt keine Funktion für echte Orders.
+> - Es ist Lern- und Forschungssoftware, **keine Anlageberatung** und ohne Renditeversprechen.
+> - Schlüssel gehören nur in die Datei `.env`. Nie in Chats, Screenshots oder Git.
 
 ## Inhalt
 
-1. [Einmalige Einrichtung](#1-einmalige-einrichtung)
-2. [Dashboard laden](#2-dashboard-laden)
-3. [Erstes Live-Paper-Trading mit echten Daten](#3-erstes-live-paper-trading-mit-echten-daten)
-4. [Backtest mit historischen Daten](#4-backtest-mit-historischen-daten)
-5. [Was der aktuelle Stand (noch) nicht kann](#5-was-der-aktuelle-stand-noch-nicht-kann)
-6. [Offene Entscheidung: Regime-Eingaben](#6-offene-entscheidung-regime-eingaben)
-7. [Fehlerbehebung](#7-fehlerbehebung)
+1. [Was macht das Programm?](#1-was-macht-das-programm)
+2. [Optionen in fünf Minuten](#2-optionen-in-fünf-minuten)
+3. [Installation](#3-installation)
+4. [Erster Versuch ohne Netz](#4-erster-versuch-ohne-netz)
+5. [Einstellungen (`.env`)](#5-einstellungen-env)
+6. [Den Paper-Bot starten](#6-den-paper-bot-starten)
+7. [Markt-Radar](#7-markt-radar)
+8. [Beobachten und auswerten](#8-beobachten-und-auswerten)
+9. [Täglicher Ablauf](#9-täglicher-ablauf)
+10. [Notfall: Kill-Switch](#10-notfall-kill-switch)
+11. [Datenquellen und Alpaca](#11-datenquellen-und-alpaca)
+12. [Backtests](#12-backtests)
+13. [Fehlerbehebung](#13-fehlerbehebung)
+14. [Grenzen](#14-grenzen)
 
----
+## 1. Was macht das Programm?
 
-## 1. Einmalige Einrichtung
-
-Voraussetzung: Python 3.11 oder neuer.
-
-```bash
-make install          # legt .venv an und installiert die Abhängigkeiten
-make test             # Offline-Tests (kein Netzwerk, keine Keys nötig)
-make demo             # deterministischer Demo-Lauf
+```text
+Marktdaten  →  Strategie  →  Risk-Gate  →  Paper-Broker  →  Konto, Journal
+(Yahoo …)      schlägt vor    erlaubt oder   simuliert die     speichert alles
+                              blockiert      Ausführung
 ```
 
-Erwartung: `make test` endet mit `250 passed, 2 skipped` (die zwei übersprungenen Tests sind die Live-Smoke-Tests ohne Keys). Exit-Code 0.
+Der **Bot** wiederholt das alle 15 Minuten. Die **Strategie** macht Vorschläge, das **Risk-Gate** prüft sie nach festen Regeln. Fehlen Daten, passiert nichts („fail-closed“). Oft lautet die richtige Entscheidung: nicht handeln.
 
-Falls du `make` in einem Unterordner des Repos aufrufst, findet das Makefile die `.venv` trotzdem (absoluter Pfad). Eine aktive virtuelle Umgebung hat Vorrang; sonst nimmt es die `.venv` im Repo, dann `python3`.
+Drei Dinge, die man nicht verwechseln sollte:
 
-### Keys vorbereiten (nur für Abschnitt 3)
+| Programm | Aufgabe |
+|---|---|
+| `bot` / `radar` | Handelt (auf dem Papier). Muss laufen, damit etwas passiert. |
+| `serve` (Dashboard), `tui` | Zeigen nur an. |
+| `journal` | Wertet aus. |
 
-Lege im Repo-Root eine Datei `.env` an. Kopiere dazu `.env.example` und trage **nur deine eigenen Werte** ein:
+## 2. Optionen in fünf Minuten
+
+Eine **Put-Option** ist das Recht, einen Wert bis zu einem **Verfallstag** zu einem festen Preis (**Strike**) zu verkaufen. Wer sie **verkauft**, bekommt sofort eine **Prämie** und übernimmt das Risiko. Ein Kontrakt steht für 100 Anteile.
+
+Die Standardstrategie `putspread`:
+
+1. Verkauft einen Put etwas unter dem aktuellen Kurs (Delta etwa 0,35).
+2. Kauft gleichzeitig einen Put 5 USD tiefer als Absicherung.
+3. Steigt nur ein, wenn die Prämie im Verhältnis zur Schwankung ausreicht (IV/HV ≥ 1) und dein Tail-Risk-Score höchstens 0,80 ist.
+4. Schließt, sobald 65 % der Prämie verdient sind.
+5. Sonst hält sie bis zum Verfall (Ziel etwa 35 Tage) und rechnet zum inneren Wert ab.
+
+Beispiel: Prämie 120 USD, höchster Verlust 380 USD. Der Verlust ist größer als der Gewinn; ein **Stop-Loss existiert nicht**. Rechnung Schritt für Schritt im [Glossar](GLOSSAR.md#beispiel-bull-put-spread).
+
+Warum 10.000 USD? Standardmäßig darf ein Trade höchstens 5 % des Kontos verlieren, also 500 USD. Mit 100 USD wären es 5 USD, dafür gibt es praktisch keinen Optionshandel.
+
+Weitere Strategien (`playbook3535`, `amp122`): [STRATEGIES.md](STRATEGIES.md).
+
+## 3. Installation
+
+Voraussetzungen: **Python 3.11** oder neuer und **Git**.
+
+```bash
+git clone https://github.com/Kryschuuu/optinshandel1.git
+cd optinshandel1
+make install                  # legt .venv an, installiert alles Nötige
+. .venv/bin/activate          # in jedem neuen Terminal
+pip install -e '.[tui]'       # Terminal-Oberfläche
+make test                     # alle Tests; Ende: „… passed, 2 skipped“
+```
+
+Ohne `make` (Windows PowerShell):
+
+```powershell
+python -m venv .venv
+.venv\Scripts\activate
+pip install -e ".[dev,yahoo,tui]"
+python -m pytest
+```
+
+## 4. Erster Versuch ohne Netz
+
+Keine Schlüssel, keine Kosten, keine echten Kurse.
+
+```bash
+python -m app paper --strategy putspread --data examples/my_snapshots.json \
+  --state var/uebung.json --fresh
+python -m app journal --state var/uebung.json --output var/reports/uebung.html --open
+```
+
+Du siehst einen Einstieg, mehrmals „halten“, einen Ausstieg am Gewinnziel und einen neuen Einstieg. Die eigene State-Datei hält die Übung vom Bot-Konto getrennt.
+
+Schritt für Schritt zum Zuschauen: `make tui`, dann mehrmals `s` drücken.
+
+## 5. Einstellungen (`.env`)
 
 ```bash
 cp .env.example .env
 ```
 
-Die relevanten Zeilen (Namen, keine Werte hier im Dokument):
-
-```dotenv
-# Massive (früher Polygon.io): Marktdaten
-MASSIVE_API_KEY=<dein Massive-Key>
-# Alter Name, wird weiterhin gelesen, falls MASSIVE_API_KEY leer ist:
-# POLYGON_API_KEY=<dein Key>
-
-# Alpaca Paper: nur Paper-Keys (Präfix PK)
-ALPACA_PAPER_API_KEY=<dein PK-Key>
-ALPACA_PAPER_API_SECRET=<dein Secret>
-```
-
-Die `.env` wird auch dann gelesen, wenn du den Befehl aus einem Unterordner startest.
-
----
-
-## Paper-Bot starten (Kurzweg)
-
-Der Bot holt Live-Daten, entscheidet alle 15 Minuten und simuliert die Fills lokal. Es fließt kein Geld.
-
-1. Pakete installieren (im aktiven virtualenv): `pip install -e '.[dev,yahoo]'`
-2. In `.env` eintragen:
-
-   ```bash
-   OPTINSHANDEL_PAPER_INITIAL_EQUITY=10000   # Startkapital in USD
-   OPTINSHANDEL_PAPER_TAIL_RISK_SCORE=0.30   # deine Einschätzung, 0 bis 1; über 0.80 kein Einstieg
-   OPTINSHANDEL_DATA_PROVIDER_ORDER=yahoo,sugra   # schont die 50 Sugra-Anfragen pro Tag
-   ```
-
-3. `make doctor`, dann einmal `make bot-fresh` (neue Session mit dem konfigurierten Kapital), später `make bot` (setzt fort).
-4. In einem zweiten Terminal `make serve` und http://localhost:8000 öffnen.
-
-Standardstrategie `putspread`: verkauft einen Put mit Delta um −0,35 auf SPY und kauft den Put 5 USD darunter. Der maximale Verlust ist Breite × 100 minus Prämie (unter 500 USD). Geschlossen wird bei 65 % der Prämie; ein Stop-Loss existiert nicht. Nach Verfall wird zum inneren Wert abgerechnet. `playbook3535` braucht für SPY über 60.000 USD Deckung und handelt mit 10.000 USD nicht.
-
-- Delta berechnet der Bot per Black-Scholes aus der IV der Quelle, IV/HV20 aus ATM-IV und Yahoo-Tagesschlusskursen. Das sind Näherungen.
-- Außerhalb der US-Handelszeiten (ca. 15:30 bis 22:00 Uhr deutscher Zeit) trifft der Bot keine Entscheidung.
-- Fills zum Limitpreis sind optimistischer als ein echter Markt.
-- `--broker alpaca` sendet Orders an das Alpaca-Paper-Konto (`python -m app bot --broker alpaca`). Das Startkapital des Bots bleibt die Einstellung oben, nicht der Alpaca-Kontostand.
-
-## Markt-Radar: viele Märkte beobachten
+Öffne `.env` mit einem Texteditor. Für den Anfang genügen:
 
 ```bash
-make radar-watch    # nur beobachten, keine Orders
-make radar          # beobachten und die beste ETF-Chance im Paper-Konto handeln
+OPTINSHANDEL_PAPER_INITIAL_EQUITY=10000
+OPTINSHANDEL_PAPER_TAIL_RISK_SCORE=0.30
+OPTINSHANDEL_DATA_PROVIDER_ORDER=yahoo,sugra
+```
+
+| Einstellung | Standard | Bedeutung |
+|---|---|---|
+| `OPTINSHANDEL_PAPER_TAIL_RISK_SCORE` | leer | **Pflicht.** Deine Einschätzung 0–1. Über 0,80 kein Einstieg. |
+| `OPTINSHANDEL_PAPER_INITIAL_EQUITY` | 10000 | Startkapital in USD (wirkt bei neuem Konto) |
+| `OPTINSHANDEL_PAPER_RISK_BUDGET` | 5 % der Equity | Höchster Verlust je Trade |
+| `OPTINSHANDEL_PAPER_STRATEGY` | `putspread` | Strategie |
+| `OPTINSHANDEL_PAPER_SYMBOL` | `SPY` | Basiswert des Bots |
+| `OPTINSHANDEL_PAPER_SPREAD_WIDTH` | 5 | Abstand der Strikes |
+| `OPTINSHANDEL_PAPER_TARGET_DTE` | 35 | Gewünschte Restlaufzeit in Tagen |
+| `OPTINSHANDEL_PAPER_INTERVAL_SECONDS` | 900 | Pause zwischen Entscheidungen |
+| `OPTINSHANDEL_JOURNAL_AUTO` | true | Journal automatisch schreiben |
+
+**Wie wähle ich den Tail-Risk-Score?** Es gibt keine Formel und keine Datenquelle. Eine mögliche eigene Faustregel: 0,2–0,3 in ruhigen Märkten, 0,5–0,7 bei großen Terminen oder Unruhe, über 0,8 wenn du nichts Neues willst. Prüfe den Wert regelmäßig und notiere Änderungen im Journal. Änderungen wirken nach einem Neustart des Bots.
+
+## 6. Den Paper-Bot starten
+
+```bash
+make doctor       # prüft Datenquellen, liest nur
+make bot-fresh    # erstes Mal: neues Konto
+make bot          # später: fortsetzen
+```
+
+Der Bot läuft im Vordergrund, bis du `Ctrl+C` drückst. Der Rechner muss an bleiben. Zum Testen genau ein Durchlauf: `python -m app bot --once`.
+
+**Handelszeiten.** Der Bot entscheidet nur mit frischen Daten, also während der US-Börsenzeit, montags bis freitags etwa **15:30 bis 22:00 Uhr** deutscher Zeit (in den Wochen abweichender Sommerzeit-Umstellung eine Stunde früher). An US-Feiertagen und Wochenenden meldet er nur, warum er wartet. Das ist kein Fehler.
+
+Eine Statuszeile sieht so aus (Werte erfunden):
+
+```text
+2027-01-04 15:45:00 UTC [yahoo] entry/OK | IV/HV 1.12 | VIX 16.4 | Equity 9998.00
+```
+
+### Warum handelt er nicht?
+
+| Code | Bedeutung | Was tun |
+|---|---|---|
+| `POSITION_OPEN` | Position läuft, Gewinnziel noch nicht erreicht | Normal |
+| `IV_BELOW_20D_HV` | Prämie zu niedrig | Warten |
+| `TAIL_RISK_BLOCK` | Score über 0,80 | Eigene Einschätzung prüfen |
+| `RISK_BUDGET` | Verlust je Kontrakt über dem Budget | Kapital/Budget oder Spread-Breite prüfen |
+| `NO_NET_CREDIT` | Spread bringt nichts ein | Warten |
+| `MISSING_35_DELTA_PUT`, `MISSING_LONG_PUT` | Passende Option fehlt | Warten, anderes Symbol |
+| `MISSING_OR_INCOMPLETE_REGIME` | Marktdaten unvollständig | `make doctor` |
+| `SPREAD_LIMIT` | Geld-Brief-Spanne über 10 % | Warten |
+| `LIQUIDITY_LIMIT` | Volumen unter 10 oder Open Interest unter 20 | Warten |
+| `STALE_QUOTE`, `STALE_REGIME` | Daten zu alt | Handelszeit abwarten |
+| `DAILY_LOSS_LIMIT`, `MAX_DRAWDOWN` | Verlustgrenze erreicht | Auswerten, bevor du weitermachst |
+| `KILL_SWITCH_ACTIVE` | Notschalter an | [Abschnitt 10](#10-notfall-kill-switch) |
+
+Alle Regeln: [RISK_GATE.md](RISK_GATE.md).
+
+## 7. Markt-Radar
+
+```bash
+make radar-watch    # nur beobachten
+make radar          # beobachten und die beste ETF-Chance handeln
 make radar-fresh    # dasselbe mit neuem Konto
 ```
 
@@ -94,278 +175,124 @@ make radar-fresh    # dasselbe mit neuem Konto
 | Forex | 10 Paare (EURUSD, GBPUSD, USDJPY …) | nur Beobachtung |
 | Krypto | BTC, ETH, SOL, XRP, ADA, DOGE | nur Beobachtung |
 | Aktien | 10 US- und DE-Werte | nur Beobachtung |
-| Indizes und Rohstoffe | S&P 500, Nasdaq, DAX, Euro Stoxx, Nikkei, VIX, Gold, Silber, Öl | nur Beobachtung |
-| ETF-Optionen | SPY, QQQ, IWM, DIA, GLD, TLT, XLK, XLV, XLI, SMH | Put-Spread im Paper-Konto |
+| Indizes, Rohstoffe | S&P 500, Nasdaq, DAX, Nikkei, VIX, Gold, Öl u. a. | nur Beobachtung |
+| ETF-Optionen | SPY, QQQ, IWM, DIA, GLD, TLT, XLK, XLV, XLI, SMH | Put-Spread |
 
-- **Signale:** Ausbruch über das 20-Tage-Hoch oder unter das Tief, RSI über 70 oder unter 30, Kreuzung SMA20/SMA50, Tagesbewegung über zwei Standardabweichungen. `NEU` heißt: seit dem letzten Lauf dazugekommen. Signale beschreiben vergangene Kurse und sind keine Empfehlung.
-- **Auswahl:** Nur ETFs, die Strategie und Risk-Gate bestehen. ETFs im Abwärtstrend kommen zuletzt, sonst zählt das höchste IV/HV. Es ist immer höchstens **eine** Position offen.
-- **Forex** kann das Projekt nicht handeln: Ausführung und Risk-Gate kennen nur Optionen.
-- Einzelaktien werden nicht gehandelt, weil die freien Quellen keine Earnings-Termine liefern.
-- Datenquelle ist Yahoo. Für Forex und Krypto springt Massive ein (Tagesdaten, gebremst auf 5 Anfragen pro Minute).
-- Listen ändern: `OPTINSHANDEL_RADAR_*` in `.env` (siehe `.env.example`). Ergebnis: Terminal, Dashboard-Abschnitt „Markt-Radar“ und `var/radar.json`.
-- `radar` und `bot` nutzen dasselbe Konto. Immer nur einen davon laufen lassen.
+- `NEU` vor einem Signal: seit dem letzten Lauf dazugekommen.
+- Gehandelt wird nur ein ETF, der Strategie **und** Risk-Gate besteht. Abwärtstrends kommen zuletzt, sonst zählt das höchste IV/HV. Höchstens **eine** Position.
+- Forex lässt sich nicht handeln (Ausführung und Risk-Gate kennen nur Optionen). Einzelaktien nicht, weil die freien Quellen keine Earnings-Termine liefern.
+- Listen ändern: `OPTINSHANDEL_RADAR_*` in `.env`.
+- Ohne Tail-Risk-Score läuft nur die Beobachtung.
+- `radar` und `bot` nutzen dasselbe Konto: nur einen gleichzeitig starten.
 
-## 2. Dashboard laden
+## 8. Beobachten und auswerten
 
-Das Dashboard zeigt den Zustand einer Paper-Session: KPIs, Equity-Kurve, offene Positionen, Trades, Events, Audit-Kettenstatus und die Kill-Switch-Bedienung.
-
-**Schritt 1: Server starten**
+In einem **zweiten Terminal**:
 
 ```bash
-make serve
+make serve       # Dashboard: http://localhost:8000
+make tui-live    # oder Monitor im Terminal
+make journal     # Bericht mit Grafiken
 ```
 
-Der Server läuft im Vordergrund. Beende ihn mit `Ctrl+C`.
+Details: [DASHBOARD_UND_TUI.md](DASHBOARD_UND_TUI.md) und [JOURNAL.md](JOURNAL.md).
 
-**Schritt 2: Im Browser öffnen**
+## 9. Täglicher Ablauf
 
-```
-http://localhost:8000
-```
+1. **Vor US-Börsenstart:** Tail-Risk-Score prüfen, `make radar` oder `make bot` starten.
+2. **Währenddessen:** gelegentlich Dashboard ansehen.
+3. **Nach Börsenschluss:** `make journal NOTE="Beobachtung des Tages"`, mit `Ctrl+C` beenden.
+4. **Wöchentlich:** Journal lesen (Drawdown, Entscheidungsgründe, Trades). `var/` sichern.
 
-**Schritt 3: Lokal absichern (empfohlen)**
+Die Position bleibt gespeichert. Beim nächsten Start geht es dort weiter. Während der Bot aus ist, wird **nichts überwacht**: Das Gewinnziel wird erst beim nächsten Lauf geprüft.
 
-Der Default bindet an `0.0.0.0`, also an alle Netzwerkschnittstellen. Die API hat keine Anmeldung. Für rein lokale Nutzung setzt du deshalb in `.env`:
+## 10. Notfall: Kill-Switch
 
-```dotenv
-OPTINSHANDEL_API_HOST=127.0.0.1
-```
+Stoppt neue Orders. Eine offene Position wird **nicht** geschlossen.
 
-**Woher die Daten kommen.** Das Dashboard liest nur den gespeicherten Session-State (Standard: `var/paper_state.json`, Pfad über `OPTINSHANDEL_PAPER_STATE_PATH`). Es holt selbst keine Marktdaten und sendet keine Orders. Ohne vorherigen Paper-Lauf ist die Ansicht leer. Bot und Replay teilen sich diese Datei; der Replay überschreibt eine Bot-Session nur mit `--fresh`.
+- Dashboard: links unten „Kill-Switch aktivieren“, Grund eingeben.
+- Monitor: zweimal `k`.
+- Aufheben: Dashboard „zurücksetzen“ mit `MANUAL_RESET`, oder im Monitor zweimal `k`.
 
-Schnelle Probe mit den mitgelieferten synthetischen Beispieldaten (keine Keys, kein Netzwerk):
+Er ist in der Datei `var/kill_switch.json` gespeichert und gilt für `bot` und `radar`, nicht für die Übungsbefehle `paper` und `tui`. Ablauf nach einem Vorfall: [INCIDENT_RESPONSE.md](INCIDENT_RESPONSE.md).
 
-```bash
-.venv/bin/python -m app paper --data examples/my_snapshots.json --fresh
-make serve            # in einem zweiten Terminal, dann http://localhost:8000
-```
+## 11. Datenquellen und Alpaca
 
-Nützliche Endpunkte (alle nur lesend, außer Kill-Switch):
-
-| Adresse | Zweck |
+| Befehl | Datenquelle |
 |---|---|
-| `http://localhost:8000/` | Dashboard |
-| `http://localhost:8000/api/v1/paper/session` | Session-Zustand als JSON |
-| `http://localhost:8000/api/v1/kill-switch` | Status des Kill-Switch (GET) |
-| `http://localhost:8000/api/v1/audit/events` | Audit-Events |
-| `http://localhost:8000/health` | Lebenszeichen |
+| `bot` | Rotation in der Reihenfolge `OPTINSHANDEL_DATA_PROVIDER_ORDER` (Massive, Sugra, Yahoo) |
+| `radar` | Yahoo; für Forex/Krypto springt Massive ein |
+| `paper` | nur mit `--feed massive` oder `--feed auto`, sonst Testdaten |
 
-> **Kill-Switch.** Der Knopf im Dashboard stoppt neue Orders des Bots ab dem nächsten Zyklus (gemeinsame Datei `var/kill_switch.json`). Auf den Replay `python -m app paper` wirkt er **nicht**; dort mit `Ctrl+C` stoppen.
+- **Yahoo Finance:** ohne Schlüssel, meist 15–20 Minuten verzögert, inoffizielle Schnittstelle.
+- **Sugra:** `SUGRA_API_KEY=`; kostenlos 50 Anfragen pro Tag, deshalb hinter Yahoo einordnen. Noch nicht gegen echte Antworten geprüft.
+- **Massive** (früher Polygon.io): `MASSIVE_API_KEY=`. Rechte gelten **pro Produkt** (Stocks, Options, Indices). Ein Gratis-Schlüssel liefert bei Aktien und Optionen oft `403 NOT_AUTHORIZED`. Für Optionsquotes ist laut Anbieter ein bezahlter Tarif nötig.
 
----
+Der Bot berechnet fehlende Deltas per Black-Scholes und IV/HV aus ATM-IV und Tagesschlusskursen. Das sind Näherungen. Technische Details: [ADAPTERS.md](ADAPTERS.md).
 
-## 3. Erstes Live-Paper-Trading mit echten Daten
+### Optional: Alpaca-Paper-Konto
 
-Ziel: Ein Lauf holt echte Optionsdaten von Massive, prüft dein Alpaca-Paper-Konto und legt die Session im State und Audit-Log ab. Alles bleibt im Paper-Modus.
+Ohne Alpaca simuliert das Programm die Fills selbst. Mit Alpaca gehen die Orders an ein externes Übungskonto.
 
-### 3.1 Konten und Pläne
+1. Paper-Konto bei Alpaca anlegen, Options-Handel aktivieren.
+2. In `.env`: `ALPACA_PAPER_API_KEY=PK…` und `ALPACA_PAPER_API_SECRET=…`
+3. `make doctor`, dann `python -m app bot --broker alpaca --fresh`
 
-- **Massive** (Marktdaten, früher Polygon.io): Du brauchst einen Key mit Zugriff auf **Options**, **Stocks** und, für den VIX, **Indices**. Welche Produkte dein Plan enthält, siehst du im Massive-Dashboard. Je nach Plan sind Daten verzögert (`timeframe: DELAYED`).
-- **Alpaca Paper**: Paper-Konto mit Key (Präfix `PK`). Options-Handel muss im Paper-Konto aktiviert sein (Alpaca: Account → Configure). Live-Keys und Live-Endpunkte werden vom Adapter abgelehnt.
+Live-Schlüssel und Live-Adressen werden abgelehnt. Das Startkapital des Programms bleibt deine Einstellung, nicht der Alpaca-Kontostand.
 
-### 3.1a Datenquellen und Rotation (`--feed auto`)
-
-Massive gibt Rechte **pro Produkt** frei. Ein Key mit kostenlosem Tarif hat oft nur Crypto, Currencies und Futures. Dann scheitert der Stocks- und Options-Teil mit `403 NOT_AUTHORIZED`, obwohl der Key gültig ist.
-
-Die Massive-Statusseite zeigt pro Markt `open` oder `closed`. Das ist **kein eindeutiger Beweis** für fehlende Rechte: Mittwoch 06:00 ET liegt im Pre-Market, dort kann Stocks auch `closed` anzeigen. Der eindeutige Beweis sind die 403-Antworten, die `make doctor` für Stocks und Options liefert.
-
-Mit `--feed auto` rotiert die Anwendung automatisch: Massive, dann Sugra, dann Yahoo Finance. Die Reihenfolge steuert `OPTINSHANDEL_DATA_PROVIDER_ORDER`. Details und Regeln stehen in [ADAPTERS.md](ADAPTERS.md#rotation-auto-massive--sugra--yahoo).
+### Einzellauf mit echten Daten (`paper`)
 
 ```bash
-make doctor                           # zeigt jede Quelle einzeln und die Rotation
-.venv/bin/python -m app paper --feed auto --symbol SPY --fresh
-# stderr zeigt, welche Quelle geliefert hat, z. B.:
-# data source: sugra [massive failed (MASSIVE_HTTP_403_NOT_AUTHORIZED)]
+python -m app paper --feed auto --symbol SPY --state var/einzellauf.json --fresh
 ```
 
-Sugra-Schlüssel setzen (`SUGRA_API_KEY=` in `.env`). Yahoo braucht keinen Schlüssel, aber das Paket: `pip install -e .[yahoo]`.
+`paper` berechnet **keine** IV/HV- und Tail-Werte. Mit Live-Daten lautet das Ergebnis daher `MISSING_OR_INCOMPLETE_REGIME`. Für Handel mit Live-Daten dient `bot`.
 
-**Ehrliche Grenze:** Die Sugra-Pfade entsprechen der Herstellerdoku, sind aber noch nicht gegen eine echte Antwort geprüft. Wenn `make doctor` für Sugra Schemafehler (`sugra_schema_*`) zeigt, rotiert die Anwendung weiter zu Yahoo, schätzt aber keine Werte.
+## 12. Backtests
 
-### 3.2 Preflight: `make doctor`
+Ein Backtest wendet eine Strategie auf vergangene Snapshots an.
 
-**Was dein Key freischalten muss.** Jeder Endpunkt gehört zu genau einem Produkt. Ein Key mit nur kostenlosem Basic-Tarif bekommt bei den Snapshots und beim VIX `403 NOT_AUTHORIZED`. Das ist eine Berechtigungsfrage, kein Codefehler:
+```bash
+make backtest                                   # Testdaten
+python -m app backtest --strategy putspread --data examples/my_snapshots.json \
+  --fee-per-leg 1 --slippage-bps 100 --output var/backtest.json
+```
 
-| Endpunkt | Produkt | Mindest-Tarif für die Felder, die der Paper-Lauf braucht |
+Standard sind `playbook3535`, 1.000.000 USD und 20.000 USD Risikobudget; für kleine Konten `--initial-equity 10000 --risk-budget 500 --strategy putspread` angeben.
+
+Es gibt **keinen Downloader für historische Daten**. Eigene Dateien brauchen das Format aus [examples/README.md](../examples/README.md). Die mitgelieferten Daten sind erfunden; ein gutes Ergebnis darauf sagt nichts. Mehr: [BACKTESTING.md](BACKTESTING.md).
+
+## 13. Fehlerbehebung
+
+| Meldung | Ursache | Abhilfe |
 |---|---|---|
-| `/v2/snapshot/.../stocks/tickers/{SYMBOL}` (Underlying-Preis, `lastTrade`) | Stocks | Starter für den Snapshot; **Developer** für `lastTrade` (Trades) |
-| `/v3/snapshot/options/{SYMBOL}` (Chain, Greeks, IV) | Options | Starter (15 Min. verzögert); **Advanced** für `last_quote` (bid/ask, Echtzeit) |
-| `/v3/snapshot/indices?ticker=I:VIX` (VIX, nur best-effort) | Indices | Starter |
+| `No module named app` | Umgebung nicht aktiv | `. .venv/bin/activate` bzw. `make` benutzen |
+| `bot` verlangt `OPTINSHANDEL_PAPER_TAIL_RISK_SCORE` | Wert fehlt | In `.env` eintragen |
+| `... Neu beginnen mit --fresh` / `refusing to resume with mixed mandates` | Gespeichertes Konto passt nicht zu den Einstellungen | `make bot-fresh` (verwirft das Konto) oder alte Werte wiederherstellen |
+| `... yfinance ...` fehlt | Paket fehlt | `pip install -e '.[yahoo]'` |
+| `Keine Datenquelle konnte SYMBOL liefern` | Alle Quellen gescheitert | `make doctor`, Internet prüfen |
+| `Massive needs an API key` | Schlüssel fehlt | `.env` prüfen, keine Leerzeichen um `=` |
+| `HTTP 401` | Schlüssel falsch | Neu kopieren |
+| `HTTP 403 NOT_AUTHORIZED` | Tarif enthält das Produkt nicht | Tarif prüfen oder Yahoo voranstellen |
+| `HTTP 429` | Anfragelimit | Warten |
+| `ALPACA_OPTIONS_DISABLED` | Options-Handel aus | Im Alpaca-Paper-Konto aktivieren |
+| `ALPACA_ACCOUNT_BLOCKED` | Konto gesperrt | Im Alpaca-Dashboard prüfen |
+| `TUI requires 'textual'` | Paket fehlt | `pip install -e '.[tui]'` |
+| Port 8000 belegt | Anderer Prozess | `OPTINSHANDEL_API_PORT=8001` |
 
-Ohne Options-Quotes (`last_quote`) gibt es keine Paper-Preise, also keine Orders. Die Stufe „Advanced“ ist daher der Mindestwert für einen Paper-Lauf mit echten Optionspreisen. Die Tarife und Freigaben gelten laut Massive-Dokumentation (Stand der Recherche); prüfe sie vor dem Kauf im Massive-Dashboard.
+Hilft nichts: Ausgabe von `make doctor` weitergeben (enthält keine Schlüssel).
 
+## 14. Grenzen
 
-Bevor du einen Paper-Lauf startest, prüfe den Zugriff. Der Befehl macht nur lesende GET-Aufrufe und sendet keine Order:
-
-```bash
-make doctor                  # Standard-Underlying SPY
-SYMBOL=AAPL make doctor      # anderes Underlying
-```
-
-Format der Ausgabe, wenn alles stimmt (Werte sind illustrativ, deine Ausgabe nennt deine echten Werte):
-
-```
-Massive (Marktdaten, früher Polygon.io):
-  Key gesetzt, Host https://api.massive.com
-  [OK] stocks snapshot: SPY last trade 512.34
-  [OK] indices snapshot (VIX): I:VIX value 17.9
-  [OK] options chain snapshot: 1 contract(s) on first page for SPY
-Alpaca Paper (Broker):
-  [OK] Konto akzeptiert Paper-Orders, options_trading_level=2
-Ergebnis: alles OK
-```
-
-Exit-Code 0 bei Erfolg, 1 bei mindestens einem Problem. Jede Zeile nennt den Endpunkt, damit du siehst, welcher Baustein fehlt. Die Fehlermeldungen zu Plänen und Keys stehen in [Abschnitt 7](#7-fehlerbehebung).
-
-### 3.3 Der Paper-Lauf
-
-Erster Lauf (mit `--fresh`, damit ein alter State ignoriert wird):
-
-```bash
-.venv/bin/python -m app paper \
-  --feed massive --symbol SPY --broker alpaca \
-  --fresh \
-  --state var/paper_state.json \
-  --audit var/audit/paper.sqlite3 \
-  --fee-per-leg 1 --slippage-bps 100
-```
-
-Was passiert:
-1. Der Adapter holt den Snapshot für `SPY` zum aktuellen Zeitpunkt (`--as-of` ist optional, Format ISO 8601 mit Zeitzone).
-2. Die Alpaca-Preflight-Prüfung läuft (Konto, Blocks, Options-Level). Bei Problemen stoppt der Lauf **vor** jeder Order.
-3. Die Strategie prüft den Snapshot. Das Risk-Gate entscheidet. Nur dann geht eine Order an Alpaca Paper.
-4. Der State wird in `var/paper_state.json` und die Entscheidungen im Audit-Log `var/audit/paper.sqlite3` gespeichert.
-
-Der Report kommt als JSON auf die Standardausgabe. Auf stderr steht eine Zeile mit den Entscheidungen, z. B.:
-
-```
-paper decisions: skip/MISSING_OR_INCOMPLETE_REGIME=1
-note: the strategy placed no orders because the regime is incomplete ...
-```
-
-**Das ist mit dem aktuellen Stand der erwartete Befund.** Massive liefert kein `iv_20d_hv_ratio` und keinen `tail_risk_score`. Die Strategien handeln dann bewusst nicht (fail-closed). Details in [Abschnitt 5](#5-was-der-aktuelle-stand-noch-nicht-kann) und [Abschnitt 6](#6-offene-entscheidung-regime-eingaben).
-
-**Wiederholte Läufe.** Ohne `--fresh` setzt der Lauf die Session aus `var/paper_state.json` fort. Bereits verarbeitete Snapshots werden übersprungen. Fehlgeschlagene Snapshots (`ERROR`, `REJECTED`) gelten nicht als verarbeitet und werden beim nächsten Lauf erneut versucht.
-
-```bash
-.venv/bin/python -m app paper --feed massive --symbol SPY --broker alpaca \
-  --state var/paper_state.json --audit var/audit/paper.sqlite3 \
-  --fee-per-leg 1 --slippage-bps 100
-```
-
-Ein State aus einem anderen Broker (z. B. `sandbox`) wird abgelehnt. Dann nimm `--fresh` oder eine neue `--state`-Datei.
-
-### 3.4 Ergebnis prüfen
-
-```bash
-make serve     # Dashboard: http://localhost:8000
-```
-
-Oder im Terminal den Session-Stand als JSON: `curl -s http://127.0.0.1:8000/api/v1/paper/session`.
-
----
-
-## 4. Backtest mit historischen Daten
-
-Der Backtester läuft auf **Snapshot-Dateien**: eine Abfolge von Zeitpunkten mit Underlying, Regime und Options-Quotes. Jeder Snapshot muss den Zeitpunkt seines Stands tragen, damit keine Zukunftsdaten in die Entscheidung fließen.
-
-### 4.1 Format der Datei
-
-JSON, entweder als Liste von Snapshots oder als Objekt `{"snapshots": [...]}`. Pflichtfelder pro Snapshot: `symbol`, `as_of`, `regime`, optional `quotes` und `earnings_events`. Alle Zeitangaben mit Zeitzone (z. B. `2026-01-15T12:00:00Z`). Geldbeträge als JSON-Strings (`"1.98"`), damit sie ohne Float-Rundung als `Decimal` gelesen werden.
-
-Vorlage: `examples/my_snapshots.json` (acht synthetische `ABC`-Snapshots, **keine echten Marktdaten**). Vollständige Feldbeschreibung: `examples/README.md`.
-
-### 4.2 Befehle
-
-```bash
-# Standard-Backtest
-.venv/bin/python -m app backtest --strategy playbook3535 \
-  --data examples/my_snapshots.json --output var/backtest.json
-
-# Out-of-Sample: Training bis 1. April 2026, Test danach
-.venv/bin/python -m app backtest --strategy playbook3535 \
-  --data examples/my_snapshots.json \
-  --out-of-sample --train-end 2026-04-01T00:00:00Z \
-  --output var/bt_oos.json
-
-# Stresstest: Crash-Schock von 5 % (Default --stress-shock-pct 0.05)
-.venv/bin/python -m app backtest --strategy playbook3535 \
-  --data examples/my_snapshots.json \
-  --stress-test --stress-scenario crash \
-  --output var/bt_stress.json
-
-# Mit Kosten: 1 je Leg Gebühr, 100 bps Slippage
-.venv/bin/python -m app backtest --strategy playbook3535 \
-  --data examples/my_snapshots.json --fee-per-leg 1 --slippage-bps 100 \
-  --output var/bt_costs.json
-```
-
-Ohne `--data` läuft ein eingebauter, **synthetischer** Demo-Datensatz (`make backtest`). Er dient nur dem Funktionstest.
-
-Die JSON-Ausgabe enthält unter anderem `total_trades`, `winning_trades`, `losing_trades`, `net_pnl`, `max_drawdown_pct`, `equity_curve`, `trades` und `metadata`. Bei `--out-of-sample` zusätzlich die Blöcke `train` und `test`.
-
-### 4.3 Eigene historische Daten beschaffen
-
-Die Alpha-Version enthält **keinen Downloader für historische Massive-Daten**. Die Snapshot-Endpunkte liefern nur den aktuellen Stand (siehe Abschnitt 5). Deine Snapshot-Datei musst du aus einer Quelle erzeugen, die für jeden Zeitpunkt den damaligen Stand liefert. Dafür gelten die Regeln:
-
-- Quotes nur mit Zeitstempel `<= as_of` des Snapshots.
-- Keine nachträglich korrigierten oder rückwirkend angepassten Werte.
-- Regime-Felder (`iv_20d_hv_ratio`, `tail_risk_score`) müssen in der Datei stehen. Fehlen sie, überspringt die Strategie jeden Snapshot (`MISSING_OR_INCOMPLETE_REGIME`), genau wie im Live-Lauf.
-- Keine Keys oder Vendor-Antworten in der Datei ablegen.
-
----
-
-## 5. Was der aktuelle Stand (noch) nicht kann
-
-Ehrlich aufgelistet, damit du Ergebnisse richtig einordnest:
-
-| Thema | Stand | Auswirkung |
-|---|---|---|
-| Live-Orders mit Massive-Daten | Massive liefert kein Regime (IV/HV, Tail-Risk). Die Strategien überspringen deshalb | Ein Live-Paper-Lauf mit Massive allein **erzeugt keine Orders**. Das ist fail-closed und kein Fehler. |
-| Historische Massive-Daten | Kein Downloader. Snapshot-Endpunkte sind nur „jetzt“ | Backtests brauchen eigene Snapshot-Dateien |
-| Kill-Switch | Wirkt auf API und `bot`, nicht auf den `paper`-Replay | Replay mit `Ctrl+C` stoppen |
-| Datenverzögerung | `timeframe: DELAYED` wird nicht ausgewertet | Verzögerte Daten werden wie aktuelle behandelt |
-| Historische `as_of` im Live-Feed | Live-Snapshots werden nicht zurückdatiert; liegt der Stand nach `as_of`, gibt es keinen Snapshot | `--as-of` in der Vergangenheit schlägt fehl (fail-closed) |
-| Live-Verifikation | In der Entwicklungsumgebung gibt es keinen Zugang zu Massive und Alpaca | Die echten Antworten sind **nicht** gegen Live-Endpunkte geprüft. Das machst du mit `make doctor` und `make smoke-massive`. |
-| Auth des Dashboards | Keine | Nur lokal (`127.0.0.1`) betreiben |
-
----
-
-## 6. Offene Entscheidung: Regime-Eingaben
-
-Damit ein Live-Lauf überhaupt handelt, braucht das Regime zwei Zahlen, die Massive nicht liefert: `iv_20d_hv_ratio` (implizite zu realisierter Volatilität) und `tail_risk_score` (0 bis 1). Dafür gibt es drei Wege. Die Wahl ist eine Produktentscheidung, keine technische Frage. Ich habe sie deshalb nicht still festgelegt.
-
-| Option | Beschreibung | Aufwand | Risiko |
-|---|---|---|---|
-| **A: Eigene Regime-Datei** | Du pflegst pro Tag eine Datei mit `iv_20d_hv_ratio`, `tail_risk_score`, `red_day` aus deiner Quelle. Der Adapter liest sie über den `regime_provider`. | Gering | Die Werte stammen aus deiner Quelle. Der Lauf bleibt deterministisch. |
-| **B: Berechnung aus Massive-Historie** | IV aus der ATM-Option (Massive), HV20 aus Tagesbars (Massive-Aggregates). Der Tail-Risk-Score wird als feste, dokumentierte Formel definiert. | Hoch | Die Formel für den Tail-Risk-Score muss fachlich festgelegt und getestet werden. |
-| **C: Bei fehlendem Regime bleiben** | Keine Änderung. Live-Läufe zeigen nur die Entscheidungsgründe. | Keiner | Keine Orders, bis A oder B umgesetzt ist. |
-
-Empfehlung für den nächsten Schritt: **A**, um den Paper-Pfad schnell mit echten Orders zu prüfen. Danach **B**, sobald die Tail-Risk-Definition steht.
-
----
-
-## 7. Fehlerbehebung
-
-Die Meldungen unten stammen aus dem Code. `error:` ist eine einzeilige Meldung mit Exit-Code 1, keine Stacktrace.
-
-| Meldung (Auszug) | Ursache | Abhilfe |
-|---|---|---|
-| `Massive needs an API key: set MASSIVE_API_KEY in .env` | Kein Key gefunden | `.env` im Repo-Root prüfen, Name exakt `MASSIVE_API_KEY=` (oder alt `POLYGON_API_KEY=`), keine Leerzeichen um `=` |
-| `Massive /v2/snapshot/... rejected the request: HTTP 401` | Key abgelehnt | Key neu kopieren, auf Tippfehler und überschüssige Zeichen prüfen |
-| `... rejected the request: HTTP 403 NOT_AUTHORIZED` mit `Plan für Produkt <X> fehlt` (oder `auto`: Zeile `data source: ... [massive failed (...)]`) | Der Key ist gültig (403, nicht 401), hat das Produkt X aber nicht oder zu niedrig. Massive vergibt Rechte **pro Produkt**, nicht pro Konto. | Tabelle unten; beim Produkt den genannten Tarif buchen (massive.com/pricing), danach `make doctor` |
-| `... HTTP 429` | Rate-Limit | Warten, Lauf wiederholen. Die Retries laufen bereits |
-| `Massive has no last trade for SPY (snapshot empty, ...)` | Snapshot leer, typisch nachts oder am Wochenende | Während der Handelszeiten erneut versuchen. Der Adapter rät keinen Kurs |
-| `Massive returned no usable option quotes ... (skipped reasons: ...)` | Chain ohne gültige Quotes | Die Klammer nennt die Gründe, z. B. `last_quote` fehlt (Plan) oder Quotes veraltet |
-| `Massive returned no point-in-time snapshot` | `--as-of` liegt in der Vergangenheit, Live-Daten sind neuer | Ohne `--as-of` laufen lassen (Standard: jetzt) |
-| `--broker alpaca needs real OCC option symbols` | Demo-Daten mit synthetischen Symbolen | `--feed massive` oder `--data <echte Snapshots>` verwenden |
-| `Options trading is disabled on the Alpaca paper account` (`ALPACA_OPTIONS_DISABLED`) | Options-Handel im Paper-Konto nicht aktiv | Alpaca: Account → Configure, Options aktivieren |
-| `Alpaca paper account is blocked` (`ALPACA_ACCOUNT_BLOCKED`) | Paper-Konto gesperrt | Im Alpaca-Dashboard prüfen |
-| `Alpaca paper API returned HTTP 401/403` | Key falsch oder nicht zum Paper-Konto gehörig | Paper-Key und Secret prüfen (nur Paper-Host, Präfix `PK`) |
-| Event mit `Reason: ALPACA_HTTP_422_40310000` | Alpaca lehnt die Order ab (Vendor-Code 40310000: Options nicht erlaubt) | Options-Level prüfen; danach mit `--fresh` und neuem State neu starten |
-| `Paper state was recorded with broker ... use --fresh or the same --broker.` | State stammt aus einem anderen Broker | `--fresh` oder neue `--state`-Datei nehmen |
-| `Paper state cost model differs from this session` | `--fee-per-leg`/`--slippage-bps` weichen vom gespeicherten State ab | Dieselben Werte wie beim ersten Lauf verwenden oder `--fresh` |
-| `Vendor transport failure: URLError` | Keine Netzwerkverbindung oder DNS | Internetzugang prüfen; Firewall und Proxy prüfen |
-| `error: ... requires ALPACA_PAPER_API_KEY ...` | Alpaca-Keys fehlen | `.env` ergänzen (nur Paper-Keys, Präfix `PK`) |
-
-**Wenn nichts davon passt:** Führe `make doctor` aus und schick die Ausgabe (ohne Keys) an den Entwickler. Die Ausgabe enthält keine Geheimnisse.
+| Thema | Stand |
+|---|---|
+| Echtes Geld | Nicht möglich |
+| Fills | Sandbox füllt zum Limit, also optimistisch |
+| Gebühren, Slippage beim Bot | Nicht modelliert (nur `paper` und `backtest`) |
+| Stop-Loss | Keiner; Risiko durch Spread-Breite begrenzt |
+| Positionen | Höchstens eine |
+| Überwachung | Nur solange Bot/Radar läuft |
+| Daten | Verzögert möglich; Delta und IV/HV sind Näherungen |
+| Vorzeitige Ausübung (Assignment) | Nicht simuliert |
+| Anmeldung am Dashboard | Keine, nur lokal betreiben |
+| Live-Prüfung | Vendor-Anbindungen sind in der Entwicklung nur mit Testdaten geprüft |

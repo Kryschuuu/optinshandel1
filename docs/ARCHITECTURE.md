@@ -20,6 +20,22 @@ MarketDataAdapter
 
 ResearchAgent kann Regime klasifizieren, ResearchTools/MCP-Clients aufrufen und Backtest-Spezifikationen orchestrieren. Er erhält keinen ExecutionEngine- oder BrokerAdapter-Referenz und kann keine Live-Freigabe erzeugen.
 
+## Laufende Programme und Dateien
+
+```text
+bot / radar ──> PaperBot ──> PaperSession ──> RiskGate ──> Broker (Sandbox | Alpaca Paper)
+                                  │
+                                  ├──> var/paper_state.json, var/paper_state.bot.json
+                                  ├──> var/audit/paper.sqlite3
+                                  └──> var/reports/journal.html
+radar ──────────> var/radar.json
+serve (API, Dashboard, /journal)  ──liest──> obige Dateien
+tui --live                        ──liest──> obige Dateien
+alle drei Oberflächen/Bot  <──> var/kill_switch.json
+```
+
+Die Prozesse sprechen nur über Dateien miteinander. Nur ein Schreiber (`bot` **oder** `radar`) je State-Datei; es gibt keine Dateisperre.
+
 ## Module
 
 ### data_layer
@@ -64,6 +80,15 @@ Quellen: `massive` (Primär), `sugra` (Fallback), `yahoo` (letzte Stufe, optiona
 - `vendor_transport.py`: injizierbarer HTTP-Transport (Stdlib), Timeouts, Retries mit Backoff, Cross-Host-Redirect-Schutz. Alle Vendor-Zugriffe laufen hier durch; Tests verwenden Fakes.
 - `factory.py`: `create_market_data_adapter(name)` (`massive`, Legacy-Name `polygon`); reservierte Namen werfen `AdapterNotConfigured`/`UnconfiguredMarketDataAdapter` mit actionable Hinweis.
 
+### Bot, Radar, Journal
+
+- `paper_session.py`: Konto und Campaign-Logik.
+- `paper_bot.py`: Zyklus (Daten holen, anreichern, Schritt, speichern, Journal); keine Entscheidung bei veralteten Daten.
+- `data_layer/enrich.py`: Delta (Black-Scholes), IV/HV, Tail-Risk des Betreibers.
+- `market_watch.py`, `radar.py`: Tageskurse, Signale, ETF-Put-Spread-Scan. Der Options-Scan nutzt Yahoo.
+- `journal.py`, `charts.py`: HTML-/CSV-Bericht mit Inline-SVG, ohne Abhängigkeiten.
+- `tui.py` (Replay), `tui_live.py` (Monitor).
+
 ### audit_monitor
 
 - `AuditLog`: `append_event`, `list_events`, `verify`.
@@ -82,4 +107,4 @@ JSONL wird bei jedem Append geflusht und optional fsync'ed. Beim Start und vor A
 
 ## Extension Points
 
-Implementiert (alpha.5): Marktdaten `massive` (REST, früher Polygon.io), Broker `alpaca` (Alpaca Paper REST). Reserviert, nicht implementiert: FlashAlpha, ORATS, ThetaData, CBOE (Marktdaten); IBKR Paper (ib_async), Tradier, tastytrade, TradeStation und Schwab (Broker). Ein weiterer Adapter implementiert das jeweilige Protocol, validiert point-in-time und Credentials und wird explizit in der Factory ausgewählt. Live-Broker sind **nicht** implementiert; der Paper-Adapter kann keine Live-Endpunkte erreichen.
+Implementiert: Marktdaten `massive` (früher Polygon.io), `sugra`, `yahoo`; Broker `sandbox`, `alpaca` (Alpaca Paper REST). Reserviert, nicht implementiert: FlashAlpha, ORATS, ThetaData, CBOE (Marktdaten); IBKR Paper (ib_async), Tradier, tastytrade, TradeStation und Schwab (Broker). Ein weiterer Adapter implementiert das jeweilige Protocol, validiert point-in-time und Credentials und wird explizit in der Factory ausgewählt. Live-Broker sind **nicht** implementiert; der Paper-Adapter kann keine Live-Endpunkte erreichen.
