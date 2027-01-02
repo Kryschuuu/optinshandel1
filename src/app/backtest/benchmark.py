@@ -37,6 +37,7 @@ import math
 import random
 import statistics
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -56,6 +57,7 @@ from app.backtest.stats import (
 from app.backtest.suite import BacktestSuite, stress_result
 from app.charts import line_chart
 from app.research_agent import AntiOverfittingGuard
+from app.risk_gate import RiskGate
 from app.schemas import (
     DataQuality,
     MarketRegime,
@@ -655,6 +657,48 @@ def _run_stats(
     }
 
 
+def _import_assumptions(data_dir: str | Path | None) -> dict[str, Any]:
+    """Merge the assumptions the importer wrote next to the snapshot files."""
+    if not data_dir:
+        return {}
+    merged: dict[str, Any] = {}
+    for path in sorted(Path(data_dir).glob("*.manifest.json")):
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for key, value in (manifest.get("assumptions") or {}).items():
+            merged.setdefault(key, value)
+        merged.setdefault("snapshots_per_symbol", {})[path.stem.removesuffix(".manifest")] = (
+            manifest.get("snapshots")
+        )
+    return merged
+
+
+def _data_disclaimer(data: Mapping[str, Any]) -> str:
+    """Honest scope statement that follows the actual data source."""
+    if data.get("data_source") != "imported":
+        return (
+            "> **Wichtiger Hinweis:** Die Daten sind synthetisch (Black-Scholes-Chains auf "
+            f"einem Zwei-Regime-GBM-Pfad, Seed {data['seed']}). Der Bericht validiert die "
+            "Pipeline und erlaubt den relativen Strategievergleich unter identischen "
+            "Bedingungen — er ist **keine Performance-Aussage** und kein Ersatz für "
+            "Backtests mit echten historischen Optionsdaten (siehe `docs/BACKTEST_2Y.md`)."
+        )
+    assumptions = data.get("data_assumptions") or {}
+    modelled = "bid_ask" in assumptions
+    return (
+        "> **Wichtiger Hinweis:** Die Kurse stammen aus einem Alpaca-Import "
+        f"(`{data.get('data_dir')}`), die Optionspreise sind also echte "
+        "Tagesschlusskurse. **Nicht** echt sind Spanne und Open Interest"
+        + (" (Spanne modelliert, Open Interest nicht enthalten)" if modelled else "")
+        + "; die implizite Volatilität ist aus dem Close zurückgerechnet und der "
+        "VIX-Wert ein ATM-IV-Proxy. Der Bericht ist damit näher an der Realität als "
+        "der synthetische Lauf, aber weiterhin **keine Performance-Aussage** "
+        "(Details im Manifest, siehe `docs/ALPACA_IMPORT.md`)."
+    )
+
+
 def run_benchmark(
     *,
     markets: dict[str, float] | None = None,
@@ -671,6 +715,7 @@ def run_benchmark(
     shock_pct: Decimal = DEFAULT_SHOCK_PCT,
     data_dir: str | Path | None = None,
     save_data: bool = False,
+    risk_gate: RiskGate | None = None,
 ) -> dict[str, Any]:
     """Run all backtest variants, robustness layers and return the report.
 
@@ -697,11 +742,20 @@ def run_benchmark(
 
     def suite(name: str) -> BacktestSuite:
         return BacktestSuite(
-            create_strategy(name), slippage_bps=slippage_bps, fee_per_leg=fee_per_leg, **EXIT_KWARGS
+            create_strategy(name),
+            risk_gate=risk_gate,
+            slippage_bps=slippage_bps,
+            fee_per_leg=fee_per_leg,
+            **EXIT_KWARGS,
         )
 
     def legacy(name: str) -> BacktestSuite:
-        return BacktestSuite(create_strategy(name), slippage_bps=slippage_bps, fee_per_leg=fee_per_leg)
+        return BacktestSuite(
+            create_strategy(name),
+            risk_gate=risk_gate,
+            slippage_bps=slippage_bps,
+            fee_per_leg=fee_per_leg,
+        )
 
     data_cache: dict[tuple[str, int], list[MarketSnapshot]] = {}
 
@@ -737,9 +791,17 @@ def run_benchmark(
         for index, name in enumerate(strategies):
             baseline = suite(name).run(snapshots, **run_kwargs)
             next_quote = legacy(name).run(snapshots, **run_kwargs)
-            no_costs = BacktestSuite(create_strategy(name), **EXIT_KWARGS).run(snapshots, **run_kwargs)
+            no_costs = BacktestSuite(
+                create_strategy(name), risk_gate=risk_gate, **EXIT_KWARGS
+            ).run(snapshots, **run_kwargs)
+            # Short imports (e.g. three months of real data) cannot fill both
+            # partitions; report the one they cover instead of aborting the run.
             split = suite(name).run_split(
-                snapshots, train_end=TRAIN_END, test_start=TEST_START, **run_kwargs
+                snapshots,
+                train_end=TRAIN_END,
+                test_start=TEST_START,
+                allow_empty=True,
+                **run_kwargs,
             )
             returns = periodic_returns([float(point.equity) for point in baseline.equity_curve])
             market_returns[index] = returns
@@ -794,8 +856,11 @@ def run_benchmark(
 
         if include_random_baseline:
             random_result = BacktestSuite(
-                RandomEntryStrategy(seed=seed), slippage_bps=slippage_bps,
-                fee_per_leg=fee_per_leg, **EXIT_KWARGS,
+                RandomEntryStrategy(seed=seed),
+                risk_gate=risk_gate,
+                slippage_bps=slippage_bps,
+                fee_per_leg=fee_per_leg,
+                **EXIT_KWARGS,
             ).run(snapshots, **run_kwargs)
             benchmarks[symbol]["random_entry"] = _metrics(random_result)
 
@@ -898,6 +963,9 @@ def run_benchmark(
             "seed": seed,
             "seeds": seeds,
             "frequency": frequency,
+            "data_source": "imported" if data_dir else "synthetic",
+            "data_dir": str(data_dir) if data_dir else None,
+            "data_assumptions": _import_assumptions(data_dir),
             "markets": list(markets),
             "start": START_DATE.isoformat(),
             "end": END_DATE.isoformat(),
@@ -914,7 +982,16 @@ def run_benchmark(
             "max_holding_bars": EXIT_KWARGS["max_holding_bars"],
             "train_end": TRAIN_END.isoformat(),
             "test_start": TEST_START.isoformat(),
-            "risk_gate": "production default (unchanged)",
+            "risk_gate": (
+                "custom (see risk_profile)"
+                if risk_gate is not None
+                else "production default (unchanged)"
+            ),
+            "risk_profile": (
+                "custom_gate"
+                if risk_gate is not None
+                else "production"
+            ),
             "walk_forward": walk_forward,
             "random_baseline": include_random_baseline,
         },
@@ -1125,11 +1202,7 @@ def _summary_markdown(report: dict[str, Any]) -> str:
         "",
         f"Erzeugt: {report['generated_at']}",
         "",
-        "> **Wichtiger Hinweis:** Die Daten sind synthetisch (Black-Scholes-Chains auf "
-        f"einem Zwei-Regime-GBM-Pfad, Seed {data['seed']}). Der Bericht validiert die "
-        "Pipeline und erlaubt den relativen Strategievergleich unter identischen "
-        "Bedingungen — er ist **keine Performance-Aussage** und kein Ersatz für "
-        "Backtests mit echten historischen Optionsdaten (siehe `docs/BACKTEST_2Y.md`).",
+        _data_disclaimer(data),
         "",
         "## Überblick",
         "",
@@ -1350,8 +1423,15 @@ def _summary_markdown(report: dict[str, Any]) -> str:
         "",
         "## Grenzen",
         "",
-        "- Die Daten sind **synthetisch**. Sie prüfen Konsistenz, Verhalten und relative "
-        "Unterschiede, nicht die historische Rendite.",
+        (
+            "- Die Daten sind **synthetisch**. Sie prüfen Konsistenz, Verhalten und relative "
+            "Unterschiede, nicht die historische Rendite."
+            if data.get("data_source") != "imported"
+            else "- Die Optionspreise sind echte Schlusskurse, **Spanne und Open Interest "
+            "nicht**: Spreads sind modelliert, Open Interest fehlt (Risk-Profil "
+            "`no-open-interest`), die IV ist aus dem Close invertiert. Ausführungs- und "
+            "Liquiditätsannahmen bleiben deshalb Näherungen."
+        ),
         "- Das Volatilitätsniveau der Chains folgt der realisierten Volatilität mit Rauschen; "
         "echte Earnings-Events, Dividenden, Zinsänderungen und Ausübungszuweisungen fehlen.",
         "- Eine offene Campaign zur Zeit: Kapital ist nie parallel investiert, was die "

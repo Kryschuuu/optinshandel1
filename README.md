@@ -1,6 +1,6 @@
 # Optinshandel1 — Options-Research und Paper-Trading
 
-**Version:** `0.1.0-alpha.12`
+**Version:** `0.1.0-alpha.13`
 
 **Status:** Alpha · nur Paper-Handel (kein echtes Geld) · Standard `EXECUTION_MODE=SHADOW_PAPER`
 
@@ -39,6 +39,7 @@ Ohne Schlüssel und Netz ausprobieren: `make demo`, `make tui`.
 | Trading-Journal | Kennzahlen, Grafiken, Handelsbuch, Notizen, CSV | [Journal](docs/JOURNAL.md) |
 | Backtest, Shadow | Auswertung mit Kosten, Out-of-Sample, Stresstest | [Backtesting](docs/BACKTESTING.md) |
 | 2-Jahres-Backtest | Alle Strategien über zwei Jahre täglich, Monte-Carlo, Walk-Forward, Deflated Sharpe/PBO | [2-Jahres-Backtest](docs/BACKTEST_2Y.md) |
+| Echte Optionshistorie | Alpaca-Import (Kurse ab Feb. 2024) als Backtest-Daten, mit offengelegten Modellannahmen | [Alpaca-Import](docs/ALPACA_IMPORT.md) |
 | Strategien | 17 Strategien, u. a. `putspread`, `playbook3535`, `amp122` und 14 Buchstrategien | [Strategien](docs/STRATEGIES.md) |
 | Datenquellen, Broker | Massive, Sugra, Yahoo; Sandbox, Alpaca Paper | [Adapter](docs/ADAPTERS.md) |
 

@@ -95,6 +95,28 @@ permanenten Bärenmarkt erzeugen und jede Put-Verkaufsstrategie strukturell
 schlecht aussehen lassen. Mit 9 % Stresszeit clustern Krisen so, wie sie real
 clustern, und der Erwartungswert liegt bei langfristigen US-Aktien-Indizes.
 
+### Alternative: echte Kurse importieren
+
+Seit `0.1.0-alpha.13` gibt es einen zweiten Datenweg: `scripts/fetch_alpaca_history.py`
+lädt **echte** Options-Tagesschlusskurse ab Februar 2024 (kostenloser
+Alpaca-Basic-Plan) und schreibt sie in dasselbe Snapshot-Format. Der Backtest
+bleibt unverändert:
+
+```bash
+python scripts/fetch_alpaca_history.py --symbols SPY QQQ IWM \
+    --start 2024-02-01 --end 2026-01-01 --out var/backtests/data
+python scripts/backtest_2y.py --data-dir var/backtests/data \
+    --risk-profile no-open-interest
+```
+
+Was dabei echt ist und was nicht (Spanne modelliert, Open Interest nicht
+verfügbar, IV zurückgerechnet, VIX als Proxy), steht ausführlich in
+[ALPACA_IMPORT.md](ALPACA_IMPORT.md). Der Bericht kennzeichnet importierte Daten
+selbst und nennt die Annahmen in `summary.json` unter `data.data_assumptions`.
+
+`--risk-profile no-open-interest` lockert **nur** die Open-Interest-Schwelle;
+Spread-Grenze, Stale-Check, Kapital- und Sperrprüfungen bleiben aktiv.
+
 ## Märkte und Zeitraum
 
 Voreingestellt sind drei US-ETF-Optionen — die liquidesten Optionsmärkte mit

@@ -2,6 +2,25 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.13] - 2027-01-02
+
+### Added
+
+- `src/app/data_layer/alpaca_history.py` + `scripts/fetch_alpaca_history.py`: Import **echter** Options-Tagesschlusskurse von Alpaca (Historie ab Februar 2024, kostenloser Basic-Plan) in das bestehende Snapshot-Format. Je Symbol `<SYMBOL>.json` plus `<SYMBOL>.manifest.json` mit Abdeckung und allen Annahmen.
+- IV wird per Bisection (80 Iterationen) aus dem Schlusskurs gegen Black-Scholes invertiert; Preise außerhalb des arbitragefreien Bands bleiben `None`, statt einen Wert zu erfinden. Delta stammt aus derselben Rechnung.
+- Geld-Brief-Spanne wird modelliert (`min(cap, base + slope·|ln(K/S)|)`, Defaults 0,02/0,30/0,25), weil Alpaca keine historischen Quotes liefert. `vix_level` ist ein ATM-IV-Proxy, `tail_risk_score` ein Operator-Wert — alle drei im Manifest als Annahme markiert.
+- Open Interest wahlweise `none` (Standard) oder `current` (aktueller Stand, ausdrücklich **nicht** point-in-time).
+- 45 Kalendertage Basiswert-Vorlauf, damit die 20-Tage-Volatilität schon am ersten Snapshot existiert und der Tag nicht `INCOMPLETE` ist.
+- `--risk-profile production|no-open-interest` in `scripts/backtest_2y.py`: lockert **ausschließlich** `min_open_interest`, damit Importe ohne historisches Open Interest nicht komplett vom Gate geblockt werden. Das gewählte Profil steht im Bericht.
+- Berichte unterscheiden jetzt Herkunft: `data.data_source` (`synthetic`/`imported`), `data.data_dir`, `data.data_assumptions` aus den Manifesten; Kopfhinweis und Abschnitt „Grenzen“ passen sich an. Importierte Berichte sagen klar, dass Spanne und Open Interest nicht echt sind.
+- `BacktestSuite.run_split(..., allow_empty=True)`: kurze Datenfenster weisen die fehlende Partition als leer aus (`split.complete = false`), statt den ganzen Lauf abzubrechen.
+- 23 Fixture-Tests (`tests/test_alpaca_history.py`, `tests/fixtures/alpaca/`) ohne Netz: Paginierung inkl. symbolweiser Options-Bars, 401/429, fehlende Credentials, maskiertes `repr`, IV-Roundtrip, Spread-Modell, `min-quotes`-Skip, Manifest, Loader-Roundtrip, Gate-Verhalten und ein kompletter Benchmark auf importierten Daten.
+- `docs/ALPACA_IMPORT.md`: was Alpaca liefert, was modelliert ist und wo die Grenzen liegen.
+
+### Changed
+
+- `docs/BACKTEST_2Y.md` beschreibt den zweiten Datenweg (Import) neben den synthetischen Ketten.
+
 ## [0.1.0-alpha.12] - 2027-01-02
 
 ### Added

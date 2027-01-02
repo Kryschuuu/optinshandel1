@@ -82,6 +82,7 @@ Optionen von `journal`: `--output PFAD`, `--state PFAD`, `--audit PFAD`, `--csv`
 | `tui` | `python -m app tui --strategy putspread --data examples/my_snapshots.json` | Beispiel Schritt für Schritt |
 | `backtest` | `python -m app backtest --strategy playbook3535` | Backtest einer Strategie |
 | `backtest-2y` | `python scripts/backtest_2y.py` | 2-Jahres-Backtest über alle Strategien |
+| `fetch-alpaca-history` | `python scripts/fetch_alpaca_history.py --symbols SPY` | Echte Optionshistorie von Alpaca laden |
 | `shadow` | `python -m app shadow --strategy amp122` | Entscheidungen ohne Broker |
 | – | `python -m app worker` | Ein Shadow-Durchlauf |
 
@@ -90,7 +91,9 @@ Optionen von `journal`: `--output PFAD`, `--state PFAD`, `--audit PFAD`, `--csv`
 
 Optionen von `paper` zusätzlich: `--feed mock|massive|auto` (`polygon` = alter Name), `--symbol`, `--as-of`, `--fee-per-leg`, `--slippage-bps`, `--output`.
 
-Optionen von `backtest-2y`: `--markets SPY QQQ` (Standard SPY QQQ IWM), `--strategies NAME ...` (Standard alle), `--frequency daily|weekly` (Standard daily), `--seeds N` (Marktwelten für Monte-Carlo, Standard 3), `--no-walk-forward`, `--no-random-baseline`, `--seed`, `--initial-equity`, `--risk-budget`, `--fee-per-leg`, `--slippage-bps`, `--shock-pct`, `--output-dir` (Standard `var/backtests/backtest_2y`), `--save-data`, `--data-dir`. Vorgehen und Berichte: [BACKTEST_2Y.md](BACKTEST_2Y.md).
+Optionen von `backtest-2y`: `--markets SPY QQQ` (Standard SPY QQQ IWM), `--strategies NAME ...` (Standard alle), `--frequency daily|weekly` (Standard daily), `--seeds N` (Marktwelten für Monte-Carlo, Standard 3), `--no-walk-forward`, `--no-random-baseline`, `--seed`, `--initial-equity`, `--risk-budget`, `--fee-per-leg`, `--slippage-bps`, `--shock-pct`, `--output-dir` (Standard `var/backtests/backtest_2y`), `--save-data`, `--data-dir`, `--risk-profile production|no-open-interest`. Vorgehen und Berichte: [BACKTEST_2Y.md](BACKTEST_2Y.md).
+
+Optionen von `fetch-alpaca-history`: `--symbols`, `--start`, `--end`, `--out`, `--feed indicative|opra`, `--open-interest none|current`, `--max-dte`, `--strike-window`, `--min-quotes`, `--spread-base`, `--spread-slope`, `--spread-cap`, `--min-volume`, `--tail-risk-score`, `--rate`, `--calls-per-minute`, `--max-contracts`, `--estimate`. Braucht `APCA_API_KEY_ID` und `APCA_API_SECRET_KEY`. Details und Grenzen: [ALPACA_IMPORT.md](ALPACA_IMPORT.md).
 
 Optionen von `backtest`: `--data`, `--initial-equity` (Standard 1.000.000), `--risk-budget` (20.000), `--base-quantity`, `--fee-per-leg`, `--slippage-bps`, `--output`, `--out-of-sample --train-end ISO [--test-start ISO]`, `--stress-test --stress-scenario crash|spike --stress-shock-pct 0.05`.
 

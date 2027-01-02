@@ -54,9 +54,15 @@ class BacktestSuite:
         *,
         train_end: datetime,
         test_start: datetime | None = None,
+        allow_empty: bool = False,
         **run_kwargs,
     ) -> dict[str, BacktestResult | dict]:
-        """Run disjoint chronological train and test sets with independent equity."""
+        """Run disjoint chronological train and test sets with independent equity.
+
+        With ``allow_empty`` a missing partition yields an empty result instead of
+        an error, so short data sets (e.g. a few months of imported history) can
+        still report the partition they do cover.
+        """
         test_start = test_start or train_end + timedelta(microseconds=1)
         if test_start <= train_end:
             raise ValueError("test_start must be after train_end")
@@ -64,9 +70,18 @@ class BacktestSuite:
         train = [snapshot for snapshot in ordered if snapshot.as_of <= train_end]
         test = [snapshot for snapshot in ordered if snapshot.as_of >= test_start]
         if not train or not test:
-            raise ValueError("Both train and test partitions must contain snapshots")
-        train_result = self._engine().run(train, out_of_sample=False, **run_kwargs)
-        test_result = self._engine().run(test, out_of_sample=True, **run_kwargs)
+            if not allow_empty:
+                raise ValueError("Both train and test partitions must contain snapshots")
+        train_result = (
+            self._engine().run(train, out_of_sample=False, **run_kwargs)
+            if train
+            else self._engine().run([], out_of_sample=False, **run_kwargs)
+        )
+        test_result = (
+            self._engine().run(test, out_of_sample=True, **run_kwargs)
+            if test
+            else self._engine().run([], out_of_sample=True, **run_kwargs)
+        )
         return {
             "train": train_result,
             "test": test_result,
@@ -74,6 +89,9 @@ class BacktestSuite:
                 "train_end": train_end.isoformat(),
                 "test_start": test_start.isoformat(),
                 "independent_initial_equity": True,
+                "train_snapshots": len(train),
+                "test_snapshots": len(test),
+                "complete": bool(train and test),
             },
         }
 

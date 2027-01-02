@@ -24,4 +24,5 @@
 - [Adapter und Datenquellen](ADAPTERS.md)
 - [Backtesting](BACKTESTING.md)
 - [2-Jahres-Backtest: Vorgehen und Berichte](BACKTEST_2Y.md)
+- [Alpaca-Import: echte Optionshistorie laden](ALPACA_IMPORT.md)
 - [Changelog](../CHANGELOG.md)
