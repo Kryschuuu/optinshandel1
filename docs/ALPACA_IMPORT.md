@@ -17,12 +17,17 @@ Performance-Aussage.
 | --- | --- | --- |
 | Tagesschluss des Kontrakts | `/v1beta1/options/bars`, `timeframe=1Day` | echt (ab Februar 2024) |
 | Basiswert-Schluss | `/v1beta1/stocks/{symbol}/bars` | echt |
-| Kontraktstammdaten (Strike, Verfall, Typ) | `/v2/options/contracts` | echt |
+| Kontraktstammdaten (Strike, Verfall, Typ) | `paper-api.alpaca.markets/v2/options/contracts` — **Trading-API**, nicht Datenhost | echt |
 | **Bid/Ask** | — | **nicht verfügbar** → modelliert |
 | **Implizite Volatilität** | aus dem Schlusskurs invertiert (Bisection) | abgeleitet, kein Vendor-IV |
 | **Open Interest** | `/v2/options/contracts` | nur **aktueller** Stand, nie historisch |
 | **VIX** | ATM-IV der Kette | **Proxy**, nicht der amtliche VIX |
 | Earnings-Termine | — | nicht enthalten (leer) |
+
+Zwei Hosts, zwei Zuständigkeiten — das ist die häufigste Fehlerquelle: Bars und
+Snapshots kommen von `data.alpaca.markets`, Kontraktstammdaten und Open Interest
+von `paper-api.alpaca.markets`. Wer die Kontrakte beim Datenhost abfragt, erhält
+einen 404, auch mit perfektem Key.
 
 Zum Tarif: Der kostenlose Basic-Plan enthält Optionshistorie, aber nur
 15 Minuten verzögert und über den `indicative`-Feed, der laut Alpaca leicht

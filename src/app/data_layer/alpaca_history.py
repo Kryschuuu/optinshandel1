@@ -328,9 +328,18 @@ class AlpacaHistoryClient:
                 sleep=self._sleep,
             )
         except HttpError as exc:
+            hints = {
+                401: "key rejected (401) — check APCA/ALPACA_PAPER key and secret",
+                403: "no permission for this endpoint (403) — the market-data plan may not include it",
+                404: (
+                    "endpoint or resource not found (404) — contract specs live on "
+                    "paper-api/v2/options/contracts, bars on data/v1beta1/options/bars"
+                ),
+                429: "rate limit (429) — lower --calls-per-minute",
+            }
+            hint = hints.get(exc.status_code, f"HTTP {exc.status_code}")
             raise AlpacaHistoryError(
-                f"Alpaca rejected {path} (HTTP {exc.status_code}); check key and data plan",
-                reason=f"http_{exc.status_code}",
+                f"Alpaca rejected {base}{path}: {hint}", reason=f"http_{exc.status_code}"
             ) from exc
         except HttpRetryableError as exc:
             raise AlpacaHistoryError(
@@ -415,10 +424,13 @@ class AlpacaHistoryClient:
             "expiration_date_gte": expiration_gte.isoformat(),
             "expiration_date_lte": expiration_lte.isoformat(),
         }
+        # Contract specs live on the *trading* API (/v2/options/contracts); the
+        # data host only serves bars and snapshots. Asking the wrong host returns
+        # a misleading 404 even with a perfect key.
         contracts = list(
             self._paginate(
-                DATA_BASE_URL,
-                "/v1beta1/options/contracts",
+                TRADING_BASE_URL,
+                "/v2/options/contracts",
                 params,
                 keys=("option_contracts", "contracts"),
             )
