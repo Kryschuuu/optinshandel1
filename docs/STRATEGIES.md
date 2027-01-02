@@ -81,6 +81,25 @@ Der Short-Put-Verlust wird konservativ bei Underlying=0 minus Entry-Credit gesch
 
 Beispiel für einen Short-Put mit Entry-Credit 180: Ziel-Exit-Cost = `180 * (1 - 0.65) = 63`. Fehlende Referenzpreise oder ein nicht positiver Referenz-Basket werden abgelehnt; es werden keine Preise erfunden.
 
+## Buch-Strategien (aus 5 Büchern extrahiert)
+
+Vollständiges Regelwerk mit Buchwerten, `[NICHT DEFINIERT]`-Markierungen und Pseudo-Code: [BOOK_STRATEGY_RULEBOOK.md](BOOK_STRATEGY_RULEBOOK.md) · maschinenlesbar: [strategy_rulebook.json](strategy_rulebook.json). Alle sind deterministische Intent-Builder (`create_strategy`); fehlende Daten führen zu `BLOCK`-Gründen, nie zu erfundenen Legs.
+
+| Name | Buch | Kern-Regeln |
+|------|------|-------------|
+| `weekly14` / `weekly14friday` | Strasse Ch. 14 | 35Δ, ~14 DTE, IV≥RV, 3× Red Day, 1 % (Fr: 5 %) Units, Hold to Expiry |
+| `setforget100` | Strasse Ch. 16 | 30Δ, ~100 DTE, IV≥RV, GTC 20 % |
+| `monthlyetf` | Strasse Ch. 11 | 30Δ, ~30 DTE, IV≥RV, Hold, 1 Kontrakt/Monat |
+| `smallaccount` | Strasse Ch. 18 | 30Δ, 30 DTE, TP 50 %, ganze Kontrakte |
+| `coveredcall` | Strasse Ch. 12 | 20Δ (15Δ), ~45 DTE, Strike ≥ Cost Basis (Metadata `shares`/`cost_basis`) |
+| `wheelput` | Strasse Ch. 13 | 30Δ Put ~30 DTE / Call bei max(30Δ, Basis) (Metadata `wheel_mode`/`cost_basis`) |
+| `kaching` | Lawrence Ch. 7 | Long Put 25Δ ~120 DTE + Short Put 50Δ 8 DTE, Risiko 3 %, TP 80 % |
+| `kachingspread` | Lawrence Ch. 13 | Bull Call Spread (Debit), Stop −35 % (Metadata) |
+| `amp122book` | Domm Ch. 7.1 | +1×30Δ / −2×18Δ / +2×3Δ, ~150 DTE, Δ-neutral, Single Ticket |
+| `royalbullput` u. a. | Royal Ch. 6 | 4 Verticals (Struktur-Builder; Entry/Exit `[NICHT DEFINIERT]`) |
+
+Gemeinsame Helfer: `src/app/strategies/book_rules.py` (IV/RV-Filter, Red-Day-Units, TP-Preis, Roll-Trigger, AMP-Sizing, KaChing-Risiko).
+
 ## Gemeinsame Risiken
 
 - Delta kann sich vor Verfall ändern; die Intent-Fabrik ist kein dynamisches Rebalancing-System.

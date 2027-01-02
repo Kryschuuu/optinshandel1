@@ -2,6 +2,27 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.11] - 2027-01-02
+
+### Added
+
+- Buch-Strategie-Regelwerk aus 5 PDFs: `docs/BOOK_STRATEGY_RULEBOOK.md` + `docs/strategy_rulebook.json` (Buchwerte mit Kapitelangabe, `[NICHT DEFINIERT]`-Markierungen, Pseudo-Code).
+- 14 neue deterministische Strategien (`weekly14`, `weekly14friday`, `setforget100`, `monthlyetf`, `smallaccount`, `coveredcall`, `wheelput`, `kaching`, `kachingspread`, `amp122book`, `royalbullput`, `royalbearcall`, `royalbullcall`, `royalbearput`) + `book_rules.py`-Helfer; Tests in `tests/test_book_strategies.py`.
+- 2-Jahres-Backtest: `scripts/backtest_2y.py` bzw. `make backtest-2y` rechnet 17 Strategien × 3 Märkte über 104 Wochen in sieben Varianten (Baseline, Exit-Vergleich, ohne Kosten, Train/Test, zwei Stresstests) und schreibt `summary.md`, `summary.json`, `trades.csv` sowie Equity-Kurven nach `var/backtests/backtest_2y/`.
+- `src/app/backtest/benchmark.py`: deterministische, dokumentierte Benchmark-Daten (zwei Regime, Black-Scholes-Ketten mit Smile, Bid/Ask, Liquidität) im produktiven `MarketSnapshot`-Format; optional als JSON sicherbar und wieder einlesbar.
+- Auswertung je Lauf: Regime-Analyse nach Entry-Regime, Monats-PnL, Zählung aller Skip- und Risk-Gate-Gründe, Exit-Gründe.
+- `docs/BACKTEST_2Y.md`: Vorgehen, Marktwahl, Datenmodell, Varianten, Kennzahlen, Ergebnisse, Grenzen und Anleitung für echte historische Daten.
+
+### Changed
+
+- `BacktestEngine` kennt `exit_policy="hold_until_exit"`: hält die Campaign und schließt nach Profit-Ziel (`intent.profit_target_pct`), Stop-Loss (`intent.max_loss`), Verfall oder Halte-Cap; `exit_reason` wird je Trade ausgewiesen. Default bleibt `next_quote` (bisheriges Verhalten).
+- `BacktestSuite` reicht `exit_policy`, `stop_loss_pct`, `close_at_expiry_dte` und `max_holding_bars` durch.
+- `docs/BACKTESTING.md` um Abschnitt zur Exit-Policy erweitert, `docs/README.md` und README verlinken den 2-Jahres-Backtest.
+
+### Fixed
+
+- `royalbearput` und `royalbullcall` kauften das entfernte statt des nahen Legs und wurden dadurch zu Netto-Credits; die Debit-Spreads sind jetzt korrekt konstruiert (Regressionstest ergänzt). Gefunden durch den 2-Jahres-Backtest.
+
 ## [0.1.0-alpha.10] - 2027-01-01
 
 ### Added

@@ -30,6 +30,11 @@ class BacktestTrade(AppModel):
     net_pnl: Decimal
     max_loss: Decimal
     missing_exit_quotes: bool = False
+    #: Why the campaign was closed. ``NEXT_QUOTE`` is the legacy default
+    #: (close at the first snapshot with quotes); ``hold_until_exit`` mode
+    #: also reports ``PROFIT_TARGET``, ``STOP_LOSS``, ``EXPIRY`` and
+    #: ``MAX_HOLDING_BARS``.
+    exit_reason: str = "NEXT_QUOTE"
 
 
 class BacktestResult(AppModel):
