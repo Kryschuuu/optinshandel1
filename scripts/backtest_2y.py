@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""2-Jahres-Backtest ausführen (synthetische Benchmark-Daten).
+"""2-Jahres-Backtest ausführen (synthetische oder importierte Daten).
 
 Einfachster Aufruf (generiert Daten, läuft alle Strategien/Märkte/Varianten
 und schreibt Berichte nach ``var/backtests/backtest_2y/``)::
@@ -37,12 +37,30 @@ from app.backtest.benchmark import (
     run_benchmark,
     write_reports,
 )
+from app.risk_gate import RiskGate
+from app.risk_gate.config import RiskConfig
 from app.strategies.factory import STRATEGY_NAMES
+
+#: ``production`` uses the unchanged defaults. ``no-open-interest`` relaxes a
+#: single check because Alpaca does not serve historical open interest: without
+#: it every trade would be blocked and a real-data import would look empty.
+RISK_PROFILES = ("production", "no-open-interest")
+
+
+def build_risk_gate(profile: str) -> RiskGate | None:
+    if profile == "production":
+        return None
+    if profile == "no-open-interest":
+        return RiskGate(RiskConfig(min_open_interest=0))
+    raise ValueError(f"unknown risk profile {profile!r}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="2-Jahres-Backtest (synthetische Benchmark-Daten) ausführen."
+        description=(
+            "2-Jahres-Backtest ausführen (synthetische Benchmark-Daten oder "
+            "ein importiertes Datenverzeichnis)."
+        )
     )
     parser.add_argument(
         "--markets", nargs="+", default=list(MARKETS),
@@ -69,6 +87,14 @@ def main() -> int:
         "--no-random-baseline", dest="random_baseline", action="store_false",
         help="Zufallseinstieg-Benchmark überspringen",
     )
+    parser.add_argument(
+        "--risk-profile", choices=RISK_PROFILES, default="production",
+        help=(
+            "production = unveränderte Defaults; no-open-interest = lockert nur "
+            "die Open-Interest-Prüfung (nötig für Alpaca-Importe, die kein "
+            "historisches Open Interest liefern)"
+        ),
+    )
     parser.add_argument("--initial-equity", default=str(DEFAULT_INITIAL_EQUITY))
     parser.add_argument("--risk-budget", default=str(DEFAULT_RISK_BUDGET))
     parser.add_argument("--fee-per-leg", default=str(DEFAULT_FEE_PER_LEG))
@@ -84,7 +110,10 @@ def main() -> int:
     )
     parser.add_argument(
         "--data-dir",
-        help="Vorher gesicherte Snapshots nutzen statt zu generieren",
+        help=(
+            "Vorher gesicherte oder importierte Snapshots nutzen statt zu generieren "
+            "(z. B. aus scripts/fetch_alpaca_history.py)"
+        ),
     )
     args = parser.parse_args()
 
@@ -118,19 +147,32 @@ def main() -> int:
         shock_pct=Decimal(args.shock_pct),
         data_dir=args.data_dir,
         save_data=args.save_data,
+        risk_gate=build_risk_gate(args.risk_profile),
     )
     paths = write_reports(report, Path(args.output_dir))
 
     total_trades = sum(r["baseline"]["total_trades"] for r in report["results"])
     pbo = report.get("pbo", {}).get("overall", {}).get("pbo")
     print(f"Fertig: {total_trades} Baseline-Trades über {len(report['results'])} Läufe.")
+    if args.risk_profile != "production":
+        print(
+            f"Hinweis: Risk-Profil '{args.risk_profile}' — die Open-Interest-Prüfung "
+            "ist deaktiviert (kein historisches OI verfügbar)."
+        )
     if pbo is not None:
         print(f"Overfitting-Risiko (PBO): {pbo * 100:.1f} %")
     print(f"Bericht (Markdown): {paths['markdown']}")
     print(f"Bericht (JSON):     {paths['json']}")
     print(f"Trades (CSV):       {paths['trades_csv']}")
     print(f"Equity-Kurven:      {len(paths['equity_svgs'])} SVG-Dateien in {args.output_dir}")
-    print("Hinweis: synthetische Daten — keine Performance-Aussage (docs/BACKTEST_2Y.md).")
+    if report["data"].get("data_source") == "imported":
+        print(
+            f"Hinweis: importierte Kurse aus {args.data_dir} — Spanne und Open Interest "
+            "sind modelliert/nicht vorhanden, daher keine reine Performance-Aussage "
+            "(docs/ALPACA_IMPORT.md)."
+        )
+    else:
+        print("Hinweis: synthetische Daten — keine Performance-Aussage (docs/BACKTEST_2Y.md).")
     return 0
 
 

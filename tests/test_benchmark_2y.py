@@ -6,7 +6,7 @@ profit target, the defined max loss, expiration and a holding cap.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -22,6 +22,7 @@ from app.backtest.benchmark import (
 from app.backtest.demo import make_demo_snapshots
 from app.backtest.engine import BacktestEngine
 from app.backtest.loader import load_snapshots
+from app.backtest.suite import BacktestSuite
 from app.strategies import create_strategy
 from app.strategies.factory import STRATEGY_NAMES
 
@@ -320,3 +321,26 @@ def test_benchmark_includes_robustness_layers(tmp_path):
     paths = write_reports(report, tmp_path)
     text = paths["markdown"].read_text(encoding="utf-8")
     assert "Monte-Carlo" in text and "Walk-Forward" in text and "Deflated Sharpe" in text
+
+
+def test_run_split_can_report_a_partial_dataset():
+    """Short data sets report the partition they cover instead of aborting."""
+    snapshots = generate_snapshots("SPY", seed=7, frequency="daily")[:30]
+    suite = BacktestSuite(create_strategy("weekly14"))
+    split = suite.run_split(
+        snapshots,
+        train_end=datetime(2025, 12, 31, tzinfo=UTC),
+        test_start=datetime(2026, 1, 1, tzinfo=UTC),
+        allow_empty=True,
+        initial_equity=Decimal("10000000"),
+        risk_budget=Decimal("200000"),
+    )
+    assert split["split"]["complete"] is False
+    assert split["split"]["test_snapshots"] == 0
+    assert split["train"].total_trades > 0
+    with pytest.raises(ValueError):
+        suite.run_split(
+            snapshots,
+            train_end=datetime(2025, 12, 31, tzinfo=UTC),
+            test_start=datetime(2026, 1, 1, tzinfo=UTC),
+        )
