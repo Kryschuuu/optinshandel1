@@ -2,12 +2,37 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
-## [Unreleased]
+## [0.1.0-alpha.16] - 2027-01-02
+
+### Security (Ergebnis des Code-/Sicherheitsaudits, siehe `AUDIT_BERICHT.md`)
+
+- **API-Defaults sicher gemacht.** `OPTINSHANDEL_API_HOST` ist jetzt `127.0.0.1` statt `0.0.0.0` (auch in `.env.example`); `python -m app serve` **verweigert den Start**, wenn ein nicht-lokaler Host ohne Token konfiguriert ist (fail-closed). `docker-compose.yml` publiziert nur noch `127.0.0.1:8000:8000` auf dem Host; das Dockerfile dokumentiert die Grenze.
+- **Optionales Token-Gate für die API.** Neues `OPTINSHANDEL_API_TOKEN`: wenn gesetzt, verlangen alle Endpunkte außer `/health`, `/health/ready`, `/metrics` und dem Dashboard-Shell-HTML den Header `X-API-Token` (konstante Zeitvergleich). Das Dashboard fragt das Token einmal pro Browser-Session über den bestehenden Modal-Dialog ab und hält es nur in `sessionStorage`.
+- **DoS-Schutz eingebaut.** Neue Middleware: Request-Budget je Client-IP für `/api/*` (Standard 120/min, konfigurierbar über `OPTINSHANDEL_API_RATE_LIMIT_PER_MINUTE`, Antwort `429`) und Obergrenze für Request-Bodies state-verändernder Endpunkte (Standard 1 MB, `OPTINSHANDEL_API_MAX_BODY_BYTES`, Antwort `413`).
+- **Security-Header** auf allen Antworten: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` und eine same-origin-CSP.
+- **`/api/v1/audit/events` paginiert.** Neuer `limit`-Parameter (Standard 200, harter Cap 1000) statt eines unbegrenzten Dumps des gesamten Audit-Logs; `list_events(limit=…)` gibt es jetzt in allen drei Audit-Adaptern (SQLite per SQL-LIMIT, JSONL/Memory per Slice).
+- **`/health` verifiziert die Audit-Kette nicht mehr bei jedem Poll.** Die Full-Chain-Prüfung (O(n)) läuft nur noch, wenn sich die Event-Anzahl geändert hat (neue günstige `count()`-Methode je Adapter); eine Manipulation mit unveränderter Anzahl fällt weiterhin beim nächsten Append (Tip-Hash), im Journal-Status oder bei `verify()` auf.
+- **Betriebsdaten mit `0600`.** Neues `app.utils.write_private_text`: Paper-State, Bot-Status, Kill-Switch-Datei und Journal-HTML werden atomar mit Restriktionsrechten geschrieben (vorher umask-abhängig `0644`); bestehende Dateien werden per `chmod` nachgezogen.
 
 ### Fixed
 
 - **Historischer Alpaca-Import lieferte `no_contracts`.** `option_contracts` fragte `/v2/options/contracts` hart mit `status=active` ab; bereits verfallene Kontrakte sind bei Alpaca jedoch `inactive`, sodass jedes komplett in der Vergangenheit liegende Zeitfenster (z. B. `--start 2024-02-01 --end 2026-01-01`) leer blieb und der Import mit `no_contracts` abbrach. Der Client fragt jetzt beide Statuswerte (`active` + `inactive`, neues Konstanten-Set `CONTRACT_STATUSES`) ab, dedupliziert nach OCC-Symbol und meldet erst dann einen Fehler, wenn beide Antworten leer sind. Regressionstests decken das historische Fenster, die Deduplizierung und die Zurückweisung unbekannter Statuswerte ab; `docs/ALPACA_IMPORT.md` erklärt die Falle.
 - **`backtest_2y.py --data-dir` ohne importierte Daten warf einen Traceback** (`FileNotFoundError: Snapshot file not found: var/backtests/data/SPY.json`). Das Skript fängt jetzt fehlende Snapshot-Dateien und ungültige Werte ab und druckt eine einzeilige, auf Deutsch erklärende Fehlermeldung mit dem passenden Import-Befehl; `load_snapshots` nennt zusätzlich, wie die Daten erzeugt werden.
+- **`IntentRegistry` ist jetzt thread-sicher** (Lock um `remember`/`get`/`__contains__`/`__len__`): die synchronen API-Endpunkte laufen im Threadpool, das Eviction-Race war theoretisch möglich.
+
+### Changed
+
+- **Ein Black-Scholes-Kern statt drei Kopien** (`app.black_scholes.price_and_delta`): Benchmark, Alpaca-Import (IV-Inversion) und Live-Enrichment (Delta) teilen sich jetzt dieselbe Implementierung; die alten Funktionsnamen bleiben als dünne Wrapper erhalten.
+- **CLI-Schlüssel-Flags als veraltet markiert.** `fetch_alpaca_history.py --api-key/--api-secret` gibt eine Warnung aus (Prozessliste/Shell-Historie) und wird in einer künftigen Version entfernt; `.env`/Umgebung sind der dokumentierte Weg.
+- **`scripts/backtest_2y.py` validiert Dezimal-Argumente** (`--initial-equity`, `--risk-budget`, `--fee-per-leg`, `--slippage-bps`, `--shock-pct`) mit einzeiliger Fehlermeldung statt `InvalidOperation`-Traceback.
+- **Abhängigkeiten:** pytest-Pin auf `>=9.0.3,<10` angehoben (behebt PYSEC-2026-1845); das Dockerfile aktualisiert pip/setuptools vor dem Projekt-Install (behebt PYSEC-2025-49, PYSEC-2026-1918/3447, GHSA-xmj3-9gf7-h52w im Image).
+- **CI ergänzt** (`.github/workflows/ci.yml`): ruff + offline pytest auf Python 3.11/3.13 und `pip-audit` je Push/PR; Dependabot für pip, Docker und GitHub Actions. `.dockerignore`: überflüssige `.var`-Zeile entfernt.
+
+### Known limitations (dokumentiert, nicht behoben)
+
+- `JsonlAuditLog` hält alle Events im Speicher (vollständige Kettenverifikation beim Laden); für Langzeit-Bots bleibt der SQLite-Audit-Log (Default bei `bot`/`radar`/`paper`) empfohlen.
+- Massive/Polygon verlangt den API-Key im Query-String (Vendor-API-Design); Keys verlassen das System nur HTTPS-gesichert Richtung Vendor-Host und erscheinen nie in Fehlern/Logs.
+- Pillow (transitiv über das `pdf`-Extra) hat zum Veröffentlichungsstand keine gefixte Version für CVE-2026-137940; das Extra bleibt optional und die App verarbeitet keine fremden Bilder.
 
 ## [0.1.0-alpha.15] - 2027-01-02
 

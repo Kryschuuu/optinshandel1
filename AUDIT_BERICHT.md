@@ -3,6 +3,8 @@
 **Repository:** <https://github.com/Kryschuuu/optinshandel1> · Stand: Commit `cf710b9` (`main`, gemergt PR #19)
 **Auditiert am:** 2. Januar 2027 · **Version:** 0.1.0-alpha.15 · **Umfang:** ~22.700 Zeilen Python in `src/`, `tests/`, `scripts/` (vollständig gelesen bzw. gezielt analysiert) plus Konfiguration, Build- und Deployment-Dateien, Tests und Git-Historie
 
+> **Bearbeitungsstatus (0.1.0-alpha.16):** Die Befunde 4.1, 4.2, 4.3, 4.5, 4.6, 5.1, 5.2, 5.3, 5.4, 7.3 und der pytest-Teil von 6 sind behoben (Details im CHANGELOG unter 0.1.0-alpha.16); Abschnitt 8 (Fehlerbehebungen) ist vollständig umgesetzt. Verbleibende, bewusst dokumentierte Restrisiken: 4.4 (Vendor-Query-Key, Vendor-API-Design), 4.7 (DSGVO-Vorsorge nur bei Mehrpersonenbetrieb nötig — dokumentiert), 7.1 (JSONL-Speicherprofil — SQLite-Adapter empfohlen, bleibt verfügbar), Pillow-CVE ohne verfügbaren Fix (siehe „Known limitations" im CHANGELOG).
+
 ---
 
 ## 1. Management-Zusammenfassung

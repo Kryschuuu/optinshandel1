@@ -24,7 +24,7 @@ def test_api_health_metrics_and_dashboard(tmp_path):
     assert "optinshandel_info" in client.get("/metrics").text
     dashboard = client.get("/")
     assert dashboard.status_code == 200
-    assert "fetch('/health')" in dashboard.text
+    assert "apiFetch('/health')" in dashboard.text
     assert "localhost" not in dashboard.text
 
 

@@ -1,6 +1,7 @@
 """Risk-gated execution engine with shadow-first behavior."""
 from __future__ import annotations
 
+import threading
 import uuid
 from collections.abc import Callable
 from datetime import datetime
@@ -47,21 +48,28 @@ class IntentRegistry:
     def __init__(self, max_entries: int = 512) -> None:
         self.max_entries = max(1, int(max_entries))
         self._items: dict[str, TradeIntent] = {}
+        # Sync API endpoints run in a threadpool; eviction + lookup must be
+        # atomic so concurrent requests cannot corrupt the bounded store.
+        self._lock = threading.Lock()
 
     def remember(self, key: str, intent: TradeIntent) -> None:
-        self._items.pop(key, None)  # re-insert to refresh recency
-        self._items[key] = intent
-        while len(self._items) > self.max_entries:
-            del self._items[next(iter(self._items))]
+        with self._lock:
+            self._items.pop(key, None)  # re-insert to refresh recency
+            self._items[key] = intent
+            while len(self._items) > self.max_entries:
+                del self._items[next(iter(self._items))]
 
     def get(self, key: str) -> TradeIntent | None:
-        return self._items.get(key)
+        with self._lock:
+            return self._items.get(key)
 
     def __contains__(self, key: object) -> bool:
-        return key in self._items
+        with self._lock:
+            return key in self._items
 
     def __len__(self) -> int:
-        return len(self._items)
+        with self._lock:
+            return len(self._items)
 
 
 class ExecutionEngine:

@@ -80,7 +80,7 @@ from app.schemas import (
     TradeIntent,
 )
 from app.strategies.base import Strategy
-from app.utils import canonical_json, sha256_text
+from app.utils import canonical_json, sha256_text, write_private_text
 
 STATE_VERSION = 1
 
@@ -1247,14 +1247,9 @@ class PaperSession:
         )
 
     def save_state(self, path: str | Path) -> Path:
-        state_path = Path(path)
-        state_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = state_path.with_suffix(state_path.suffix + ".tmp")
-        tmp_path.write_text(
-            json.dumps(self.state_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        return write_private_text(
+            path, json.dumps(self.state_dict(), indent=2, sort_keys=True) + "\n"
         )
-        tmp_path.replace(state_path)
-        return state_path
 
     def load_state_file(self, path: str | Path) -> None:
         state_path = Path(path)

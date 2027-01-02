@@ -1,6 +1,6 @@
 # API
 
-Start: `python -m app serve` oder `uvicorn app.api.main:app --host 0.0.0.0 --port 8000`.
+Start: `python -m app serve` oder `uvicorn app.api.main:app --host 127.0.0.1 --port 8000` (Netzwerkzugriff nur mit `OPTINSHANDEL_API_TOKEN` + Gateway, siehe unten).
 
 ## Endpunkte
 
@@ -17,7 +17,7 @@ Start: `python -m app serve` oder `uvicorn app.api.main:app --host 0.0.0.0 --por
 | GET | `/api/v1/radar` | letzter Radar-Lauf (`var/radar.json`) |
 | GET | `/journal` | Trading-Journal als HTML; `?refresh=N` lädt alle N Sekunden neu (mindestens 5) |
 | GET | `/journal.csv` | Handelsbuch als CSV (Semikolon) |
-| GET | `/api/v1/audit/events` | Audit-Events des Server-Logs |
+| GET | `/api/v1/audit/events` | Neueste Audit-Events, oldest-first; `?limit=N` (Default 200, harter Cap 1000) statt unbegrenztem Dump |
 | GET | `/api/v1/kill-switch` | Kill-Switch-Status |
 | POST | `/api/v1/kill-switch/activate` | globale Blockade aktivieren |
 | POST | `/api/v1/kill-switch/reset` | manueller Reset mit Bestätigung |
@@ -80,7 +80,12 @@ Der Kill-Switch nutzt einen modalen Dialog statt `window.prompt`: Aktivierung er
 
 **Alpha-Sicherheitshinweis (verbindlich):**
 
-- Die Alpha-API hat **keine eingebaute Authentifizierung und keine Autorisierung**. Betrieb nur hinter einem authentifizierenden Gateway bzw. in einem abgeschotteten Netz mit Netzwerkkontrollen, Rate Limits und Secrets-Management. Nicht direkt ins Internet exponieren.
+- Die API bindet standardmäßig an `127.0.0.1`. Mit `OPTINSHANDEL_API_TOKEN` verlangen alle Endpunkte außer `/health`, `/health/ready`, `/metrics` und der Dashboard-Shell den Header `X-API-Token` (konstante Zeitvergleich); das Dashboard fragt das Token einmal pro Browser-Session ab. Ohne Token verweigert `python -m app serve` den Start bei nicht-lokalem Host (fail-closed). Betrieb bei Netzwerkzugriff **zusätzlich** hinter einem authentifizierenden Gateway mit Netzwerkkontrollen und Secrets-Management; nicht direkt ins Internet exponieren.
+- `/api/*` ist mit einem Request-Budget je Client-IP abgesichert (Standard 120/min, `OPTINSHANDEL_API_RATE_LIMIT_PER_MINUTE`; Überschreitung antwortet `429 RATE_LIMITED`) und Request-Bodies state-verändernder Endpunkte sind auf `OPTINSHANDEL_API_MAX_BODY_BYTES` begrenzt (Standard 1 MB; Überschreitung `413 REQUEST_TOO_LARGE`).
+- Alle Antworten tragen `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` und eine same-origin-CSP (das Dashboard ist bewusst eine Datei mit Inline-CSS/JS, daher `unsafe-inline` für `script-src`/`style-src`).
 - Es gibt **keine öffentliche Live-Order-Funktion**. Orders entstehen nur über den konfigurierten Paper-Pfad (`EXECUTION_MODE=PAPER` mit Sandbox- oder Alpaca-Paper-Broker) oder über die Live-Gates, die unverändert bleiben (`live_approved`, `live_approval_reference`, deterministischer LiveValidation-Validator, Notional-Cap, Non-Paper-Broker).
-- Der Kill-Switch-Button und die Endpunkte `kill-switch/activate` bzw. `reset` sind für Operatoren gedacht; ohne Gateway-Auth kann jeder Erreichbare den Kill-Switch betätigen. Der Reset verlangt die exakte Bestätigung `MANUAL_RESET` (sonst `409`). Alle Aktionen werden auditiert.
+- Der Kill-Switch-Button und die Endpunkte `kill-switch/activate` bzw. `reset` sind für Operatoren gedacht. Der Reset verlangt die exakte Bestätigung `MANUAL_RESET` (sonst `409`). Alle Aktionen werden auditiert; Grund und Actor landen im Audit-Log — **keine personenbezogenen Daten eintragen** (siehe DSGVO-Hinweis unten).
 - Das Dashboard verwendet nur relative URLs, lädt keine externen Skripte und ruft keine `localhost`-/`127.0.0.1`-Adressen im Browser auf.
+- `/health` und `/health/ready` verifizieren die Audit-Kette nur noch, wenn sich die Event-Anzahl geändert hat (die Full-Chain-Prüfung ist O(n)); eine Manipulation fällt weiterhin beim nächsten Append, im Journal-Status oder bei explizitem `verify()` auf.
+
+**DSGVO-Hinweis:** Die API verarbeitet keine Endnutzer- oder Einwilligungsdaten. Bei rein lokalem, einpersonigem Betrieb bestehen keine besonderen Pflichten. Wird das Werkzeug mehrpersonig hinter einem Gateway betrieben, sind Audit-Events (Actor, Freitext-Grund), Journal/Notizen und der CSV-Export personenbeziehbar — dann Aufbewahrungsfristen und Löschkonzept für `var/` definieren und in Kill-Switch-Gründen sowie Notizen keine personenbezogenen Daten speichern.

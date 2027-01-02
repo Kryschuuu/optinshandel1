@@ -48,6 +48,21 @@ def _parse_date(text: str) -> date:
         raise argparse.ArgumentTypeError(f"kein ISO-Datum: {text}") from exc
 
 
+def warn_deprecated_cli_credentials(args: argparse.Namespace, stream=None) -> None:
+    """CLI-Keys landen in Prozessliste (/proc/<pid>/cmdline) und Shell-Historie."""
+    if not (getattr(args, "api_key", None) or getattr(args, "api_secret", None)):
+        return
+    stream = stream or sys.stderr
+    print(
+        "WARNUNG: --api-key/--api-secret erscheinen in der Prozessliste und der "
+        "Shell-Historie. Setze die Schlüssel stattdessen in der .env "
+        "(APCA_API_KEY_ID/APCA_API_SECRET_KEY oder ALPACA_PAPER_API_KEY/"
+        "ALPACA_PAPER_API_SECRET) oder exportiere sie in der Shell. Die Flags "
+        "werden in einer künftigen Version entfernt.",
+        file=stream,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Historische Optionsketten von Alpaca laden (Backtest-Daten)."
@@ -83,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--estimate", action="store_true",
                         help="nur Kontrakte und Bars zählen, keine Options-Bars laden")
     args = parser.parse_args(argv)
+    warn_deprecated_cli_credentials(args)
 
     try:
         credentials = AlpacaCredentials.resolve(

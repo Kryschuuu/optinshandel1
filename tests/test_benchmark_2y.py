@@ -419,3 +419,29 @@ def test_missing_data_dir_reports_a_clean_error_instead_of_a_traceback(tmp_path)
     assert "Snapshot file not found" in process.stderr
     assert "fetch_alpaca_history" in process.stderr
     assert "Traceback" not in process.stderr
+
+
+def test_backtest_2y_rejects_invalid_decimal_arguments(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONPATH": str(root / "src")}
+    for flag, value in (
+        ("--initial-equity", "not-a-number"),
+        ("--initial-equity", "-5"),
+        ("--risk-budget", "0.0.0"),
+        ("--slippage-bps", "abc"),
+    ):
+        process = subprocess.run(
+            [
+                sys.executable, "scripts/backtest_2y.py", flag, value,
+                "--markets", "SPY", "--strategies", "putspread", "--no-pdf",
+            ],
+            capture_output=True, text=True, env=env, cwd=root, timeout=120,
+        )
+        assert process.returncode == 1, (flag, value)
+        assert "Fehler" in process.stderr
+        assert "Traceback" not in process.stderr

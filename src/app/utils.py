@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
@@ -51,3 +53,23 @@ def sha256_text(value: str) -> str:
 def decimal_floor(value: Decimal, quantum: Decimal = Decimal("1")) -> Decimal:
     """Floor a Decimal without converting money through binary floats."""
     return (value / quantum).to_integral_value(rounding="ROUND_FLOOR") * quantum
+
+
+def write_private_text(path: str | Path, text: str) -> Path:
+    """Atomically write an operator-local file with ``0600`` permissions.
+
+    Used for paper state, bot status, kill-switch and journal files: they hold
+    account, trade and note data and must not be readable by other local users
+    (umask-dependent ``0644`` was the previous behaviour).  The temp file is
+    created with the restrictive mode, then atomically moved into place; the
+    final ``chmod`` also tightens pre-existing files written by older versions.
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(target.name + ".tmp")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(temporary, target)
+    os.chmod(target, 0o600)
+    return target

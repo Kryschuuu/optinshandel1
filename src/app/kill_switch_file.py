@@ -6,20 +6,18 @@ import json
 from pathlib import Path
 
 from app.risk_gate import KillSwitch
+from app.utils import write_private_text
 
 FILE_ACTOR = "kill_switch_file"
 
 
 def write_kill_switch(path: str | Path, snapshot: dict) -> None:
-    """Persist an active switch; remove the file after a reset."""
+    """Persist an active switch (mode 0600); remove the file after a reset."""
     target = Path(path)
     if not snapshot.get("active"):
         target.unlink(missing_ok=True)
         return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".tmp")
-    temporary.write_text(json.dumps(snapshot), encoding="utf-8")
-    temporary.replace(target)
+    write_private_text(target, json.dumps(snapshot))
 
 
 def sync_kill_switch(path: str | Path, switch: KillSwitch) -> None:

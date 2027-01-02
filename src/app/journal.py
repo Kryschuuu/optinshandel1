@@ -21,7 +21,7 @@ from app.audit_monitor.base import verify_events
 from app.charts import bar_chart, donut, empty, hbar_chart, line_chart, number, payoff_chart
 from app.config import Settings
 from app.schemas import AuditEvent
-from app.utils import utc_now
+from app.utils import utc_now, write_private_text
 
 MIN_SAMPLE = 30
 
@@ -488,10 +488,6 @@ def write_journal(
     audit_path: str | Path = "var/audit/paper.sqlite3",
 ) -> Path:
     target = Path(output or settings.journal_path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(target.name + ".tmp")
-    temporary.write_text(
-        render_journal(settings, state_path=state_path, audit_path=audit_path), encoding="utf-8"
+    return write_private_text(
+        target, render_journal(settings, state_path=state_path, audit_path=audit_path)
     )
-    temporary.replace(target)
-    return target

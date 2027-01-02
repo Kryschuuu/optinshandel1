@@ -1,7 +1,18 @@
-"""FastAPI application and optional local dashboard."""
+"""FastAPI application and optional local dashboard.
+
+Security model (alpha): the API binds to the loopback interface by default.
+When ``OPTINSHANDEL_API_TOKEN`` is set, every endpoint except ``/health``,
+``/health/ready``, ``/metrics`` and the dashboard shell requires the
+``X-API-Token`` header (constant-time comparison).  All responses carry
+hardening headers; ``/api/*`` is rate limited per client IP and request bodies
+of state-changing endpoints are size-capped.  See docs/API.md.
+"""
 from __future__ import annotations
 
 import json
+import secrets
+import time
+from collections import defaultdict, deque
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from threading import Lock
@@ -26,6 +37,13 @@ from app.schemas import (
     RiskEvaluationRequest,
 )
 from app.utils import utc_now
+
+#: Endpoints reachable without a token when one is configured: health probes
+#: (monitoring) and the dashboard shell itself (it prompts for the token).
+UNAUTHENTICATED_PATHS = ("/health", "/health/ready", "/metrics", "/")
+
+#: Hard cap for the ``limit`` query parameter of ``/api/v1/audit/events``.
+AUDIT_EVENTS_LIMIT_CAP = 1000
 
 
 def _json(model) -> JSONResponse:
@@ -61,6 +79,59 @@ def create_app(
     counters = {"risk_allow": 0, "risk_block": 0, "shadow_reports": 0, "paper_reports": 0}
     counter_lock = Lock()
     application = FastAPI(title="Optinshandel1 Alpha", version=__version__)
+
+    # ----------------------------------------------------------------- hardening
+    # Middleware runs in reverse registration order: token auth (registered
+    # last) sees the request first, then the request guard, then the handler,
+    # then the security headers are attached on the way out.
+    @application.middleware("http")
+    async def add_security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        # The dashboard is one self-contained HTML file with inline CSS/JS
+        # (documented); everything else is same-origin only.
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'",
+        )
+        return response
+
+    rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+    rate_lock = Lock()
+
+    @application.middleware("http")
+    async def request_guard(request, call_next):
+        """Cheap, dependency-free DoS guard: body cap + per-IP /api/* budget."""
+        if request.method in {"POST", "PUT", "PATCH"}:
+            content_length = request.headers.get("content-length")
+            if content_length and content_length.isdigit() and int(content_length) > settings.api_max_body_bytes:
+                return JSONResponse({"detail": "REQUEST_TOO_LARGE"}, status_code=413)
+        if request.url.path.startswith("/api/"):
+            client_ip = request.client.host if request.client else "unknown"
+            now = time.monotonic()
+            with rate_lock:
+                bucket = rate_buckets[client_ip]
+                while bucket and now - bucket[0] > 60.0:
+                    bucket.popleft()
+                if len(bucket) >= settings.api_rate_limit_per_minute:
+                    return JSONResponse({"detail": "RATE_LIMITED"}, status_code=429)
+                bucket.append(now)
+        return await call_next(request)
+
+    token_value = settings.api_token_value()
+    if token_value:
+        @application.middleware("http")
+        async def require_api_token(request, call_next):
+            """Shared-secret gate: X-API-Token header, constant-time compared."""
+            if request.url.path in UNAUTHENTICATED_PATHS:
+                return await call_next(request)
+            supplied = request.headers.get("x-api-token", "")
+            if not supplied or not secrets.compare_digest(supplied, token_value):
+                return JSONResponse({"detail": "UNAUTHORIZED"}, status_code=401)
+            return await call_next(request)
     application.state.settings = settings
     application.state.audit_log = audit
     application.state.risk_gate = risk_gate
@@ -69,20 +140,39 @@ def create_app(
     application.state.broker = broker
     application.state.counters = counters
 
+    verify_cache: dict[str, Any] = {"count": None, "ok": False}
+
+    def audit_verified() -> bool:
+        """Full audit-chain verification, cached until the event count changes.
+
+        ``verify()`` walks every stored event (O(n)) and ``/health`` is polled
+        frequently, so the result is recomputed only when an event was appended
+        (or the sink has no cheap ``count()``).  A tamper that preserves the
+        count is still caught by the next append (tip-hash mismatch), by the
+        journal's audit status or by an explicit ``verify()``.
+        """
+        count = audit.count() if hasattr(audit, "count") else None
+        if count is None:
+            return audit.verify()
+        if verify_cache["count"] != count:
+            verify_cache["count"] = count
+            verify_cache["ok"] = audit.verify()
+        return verify_cache["ok"]
+
     @application.get("/health")
     def health() -> dict[str, Any]:
         return {
             "status": "ok",
             "version": __version__,
             "execution_mode": settings.execution_mode.value,
-            "audit_verified": audit.verify(),
+            "audit_verified": audit_verified(),
             "kill_switch_active": kill_switch.active,
             "timestamp": utc_now().isoformat(),
         }
 
     @application.get("/health/ready")
     def ready() -> JSONResponse:
-        verified = audit.verify()
+        verified = audit_verified()
         ready = verified and not kill_switch.active
         return JSONResponse(
             {
@@ -178,8 +268,16 @@ def create_app(
         return JSONResponse(snapshot)
 
     @application.get("/api/v1/audit/events")
-    def audit_events() -> JSONResponse:
-        return JSONResponse([event.model_dump(mode="json") for event in audit.list_events()])
+    def audit_events(limit: int = 200) -> JSONResponse:
+        """Newest audit events, oldest first; ``limit`` is hard-capped.
+
+        Without a cap a long-running audit log would be dumped on every poll
+        (memory, latency, unauthenticated data exposure behind a gateway).
+        """
+        capped = max(1, min(limit, AUDIT_EVENTS_LIMIT_CAP))
+        return JSONResponse(
+            [event.model_dump(mode="json") for event in audit.list_events(limit=capped)]
+        )
 
     @application.get("/journal", response_class=HTMLResponse)
     def journal(refresh: int | None = None) -> str:

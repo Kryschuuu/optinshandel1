@@ -56,6 +56,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from app.black_scholes import price_and_delta
 from app.data_layer.enrich import black_scholes_delta, realized_volatility
 from app.data_layer.regime import RegimeClassifier
 from app.schemas import (
@@ -588,16 +589,8 @@ def implied_volatility(
 def _black_scholes_price(
     spot: float, strike: float, years: float, vol: float, rate: float, right: OptionRight
 ) -> float:
-    if years <= 0 or vol <= 0:
-        return max(spot - strike, 0.0) if right == OptionRight.CALL else max(strike - spot, 0.0)
-    root = math.sqrt(years)
-    d1 = (math.log(spot / strike) + (rate + 0.5 * vol * vol) * years) / (vol * root)
-    d2 = d1 - vol * root
-    discount = math.exp(-rate * years)
-    cum = lambda value: 0.5 * (1.0 + math.erf(value / math.sqrt(2.0)))  # noqa: E731
-    if right == OptionRight.CALL:
-        return spot * cum(d1) - strike * discount * cum(d2)
-    return strike * discount * cum(-d2) - spot * cum(-d1)
+    """Price via the shared kernel (``app.black_scholes.price_and_delta``)."""
+    return price_and_delta(spot, strike, years, vol, rate, right)[0]
 
 
 def _years_left(expiration: date, as_of: datetime) -> float:

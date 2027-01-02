@@ -143,8 +143,22 @@ class Settings(BaseSettings):
     live_approval_reference: str | None = None
     live_max_notional: Decimal = Field(default=Decimal("1000"), ge=0)
 
-    api_host: str = "0.0.0.0"
+    # API/Dashboard: binds to the loopback interface by default. A non-loopback
+    # host requires a token (`python -m app serve` refuses to start otherwise)
+    # and should still sit behind an authenticating gateway.
+    api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
+    # Optional shared-secret gate: when set, every endpoint except /health,
+    # /health/ready, /metrics and the dashboard shell requires the
+    # ``X-API-Token`` header (constant-time comparison).
+    api_token: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OPTINSHANDEL_API_TOKEN", "API_TOKEN"),
+    )
+    # Simple per-client-IP request budget for /api/* (429 beyond the limit).
+    api_rate_limit_per_minute: int = Field(default=120, ge=1, le=10_000)
+    # Hard cap on request bodies for state-changing endpoints (413 beyond it).
+    api_max_body_bytes: int = Field(default=1_000_000, ge=1024)
     audit_path: str = "var/audit/events.jsonl"
 
     risk_max_risk_per_trade_pct: Decimal = Field(default=Decimal("0.05"), gt=0, le=Decimal("0.10"))
@@ -180,6 +194,9 @@ class Settings(BaseSettings):
             if self.alpaca_paper_api_secret
             else None
         )
+
+    def api_token_value(self) -> str | None:
+        return self.api_token.get_secret_value() if self.api_token else None
 
     def risk_config(self) -> RiskConfig:
         return RiskConfig(

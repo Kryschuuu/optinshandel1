@@ -558,3 +558,61 @@ def test_report_marks_generated_data_as_synthetic(tmp_path):
     )
     assert report["data"]["data_source"] == "synthetic"
     assert report["data"]["data_assumptions"] == {}
+
+
+# ---------------------------------------------------------------------------
+# CLI hygiene
+# ---------------------------------------------------------------------------
+
+
+def _load_fetch_script():
+    """Load scripts/fetch_alpaca_history.py by path (no package layout)."""
+    import importlib.util
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "fetch_alpaca_history.py"
+    spec = importlib.util.spec_from_file_location("fetch_alpaca_history", script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_warn_deprecated_cli_credentials_warns_only_for_explicit_keys(capsys):
+    module = _load_fetch_script()
+    parser_args = type("Args", (), {"api_key": "AKIA-example", "api_secret": None})
+    module.warn_deprecated_cli_credentials(parser_args)
+    out = capsys.readouterr()
+    assert "WARNUNG" in out.err
+    assert "Prozessliste" in out.err
+
+    clean = type("Args", (), {"api_key": None, "api_secret": None})
+    module.warn_deprecated_cli_credentials(clean)
+    assert capsys.readouterr().err == ""
+
+
+def test_script_main_without_explicit_keys_does_not_warn(monkeypatch, capsys):
+    module = _load_fetch_script()
+
+    class _FakeClient:
+        def __init__(self, *_args, **_kwargs):
+            self.calls = 0
+
+        def stock_bars(self, _symbol, _start, _end):
+            return {}
+
+        def option_contracts(self, _symbol, **_kwargs):
+            return []
+
+    monkeypatch.setattr(module, "AlpacaHistoryClient", _FakeClient)
+    code = module.main(
+        ["--api-key", "AKIA-example", "--api-secret", "s", "--estimate",
+         "--start", "2025-01-01", "--end", "2025-01-02"]
+    )
+    err = capsys.readouterr().err
+    assert "WARNUNG" in err
+    assert code in (0, 1)  # estimate with no data still ends cleanly
+
+    monkeypatch.setattr(module, "AlpacaHistoryClient", _FakeClient)
+    module.main(["--estimate", "--start", "2025-01-01", "--end", "2025-01-02"])
+    assert "WARNUNG" not in capsys.readouterr().err
