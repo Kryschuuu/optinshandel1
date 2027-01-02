@@ -31,9 +31,11 @@ backtest:
 	$(PY) -m app backtest --strategy playbook3535 --output var/backtest.json
 
 # 2-Jahres-Backtest über alle Strategien (synthetische Benchmark-Daten).
-# Aufruf: make backtest-2y [SEED=7] [MARKETS="SPY QQQ"] [STRATEGIES="weekly14 kaching"]
+# Aufruf: make backtest-2y [SEED=7] [SEEDS=5] [FREQUENCY=daily|weekly]
+#         [MARKETS="SPY QQQ"] [STRATEGIES="weekly14 kaching"]
 backtest-2y:
 	$(PY) scripts/backtest_2y.py $(if $(SEED),--seed $(SEED)) \
+		$(if $(SEEDS),--seeds $(SEEDS)) $(if $(FREQUENCY),--frequency $(FREQUENCY)) \
 		$(if $(MARKETS),--markets $(MARKETS)) $(if $(STRATEGIES),--strategies $(STRATEGIES))
 
 shadow:

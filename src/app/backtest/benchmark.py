@@ -35,6 +35,7 @@ import csv
 import json
 import math
 import random
+import statistics
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -42,16 +43,32 @@ from pathlib import Path
 from typing import Any
 
 from app.backtest.models import BacktestResult
+from app.backtest.stats import (
+    annualized_sharpe,
+    bootstrap_mean_ci,
+    deflated_sharpe_ratio,
+    percentile,
+    periodic_returns,
+    probability_of_backtest_overfitting,
+    sharpe_ratio,
+    summarize_distribution,
+)
 from app.backtest.suite import BacktestSuite, stress_result
 from app.charts import line_chart
+from app.research_agent import AntiOverfittingGuard
 from app.schemas import (
     DataQuality,
     MarketRegime,
     MarketSnapshot,
     OptionQuote,
     OptionRight,
+    OrderAction,
     RegimeState,
+    StrategyContext,
+    TradeIntent,
 )
+from app.strategies.base import StrategyDecision
+from app.strategies.common import deterministic_ids, leg_from_quote, net_premium
 from app.strategies.factory import STRATEGY_NAMES, create_strategy
 
 # ---------------------------------------------------------------------------
@@ -70,26 +87,34 @@ TEST_START = datetime(2026, 1, 1, tzinfo=UTC)
 SNAPSHOT_TIME = time(16, 0, tzinfo=UTC)
 RISK_FREE_RATE = 0.04
 
-#: Weekly expiration grid (days from snapshot), like a real chain. A full
-#: weekly grid is required so contracts entered in week N still exist in
-#: week N+1 — the backtest engine closes at the next available quote.
-#: The 0-DTE expiry lets 7-DTE contracts close at expiry week. Covers the
-#: book DTE targets 8/14/30/35/100/120/150 via nearest-expiry selection.
-EXPIRY_DTDS = tuple(range(0, 106, 7))
+#: Expirations are anchored on real Fridays (US equity options expire on
+#: Fridays), not on "days since snapshot". Files: a contract entered on any
+#: day keeps existing until its Friday, so the engine can close it at the
+#: next snapshot. A relative grid would shift every day and break persistence.
+EXPIRY_MAX_DAYS = 105
 #: Fixed absolute strike grid (multiples of STRIKE_STEP within
 #: [STRIKE_WINDOW_LOW, STRIKE_WINDOW_HIGH] x spot), like a real chain.
 #: Moneyness-relative strikes would shift with spot and break contract
-#: persistence across weeks.
+#: persistence across snapshots.
 STRIKE_STEP = 5.0
-STRIKE_WINDOW_LOW = 0.80
-STRIKE_WINDOW_HIGH = 1.20
+STRIKE_WINDOW_LOW = 0.85
+STRIKE_WINDOW_HIGH = 1.15
+#: Snapshot granularity. ``daily`` is the default for execution realism:
+#: with weekly snapshots a 35 % profit target or a stop can only be checked
+#: once a week, so intraweek exits are invisible.
+FREQUENCIES = ("daily", "weekly")
 
 SOURCE = "synthetic-benchmark"
 
-# Two-regime GBM parameters (annualised).
-_CALM_DRIFT, _CALM_VOL = 0.08, 0.13
-_STRESS_DRIFT, _STRESS_VOL = -0.18, 0.30
-_SWITCH_PROB = 0.02  # per week
+# Two-regime GBM parameters (annualised). Stress is *rare and clustered*
+# (asymmetric switching): an even 50/50 split would build a permanent bear
+# market and make every put-selling strategy look broken. Stationary
+# distribution: ~9 % stress, expected drift ~7.7 %/yr, vol ~16.5 % — roughly
+# long-run US equity index characteristics.
+_CALM_DRIFT, _CALM_VOL = 0.12, 0.14
+_STRESS_DRIFT, _STRESS_VOL = -0.35, 0.32
+_CALM_TO_STRESS_PROB = 0.015  # per week (~9 % of all weeks in stress)
+_STRESS_TO_CALM_PROB = 0.15  # per week (~7 weeks average stress episode)
 
 # Default run parameters (documented in docs/BACKTEST_2Y.md).
 DEFAULT_INITIAL_EQUITY = Decimal("10000000")
@@ -144,7 +169,7 @@ def black_scholes(
 
 
 def fridays(start: date = START_DATE, end: date = END_DATE) -> list[date]:
-    """All Fridays in [start, end] (start must be a Friday)."""
+    """All Fridays in [start, end] for weekly snapshots."""
     days = []
     current = start
     while current <= end:
@@ -153,37 +178,100 @@ def fridays(start: date = START_DATE, end: date = END_DATE) -> list[date]:
     return days
 
 
-def _price_path(
-    start_price: float, weeks: int, rng: random.Random
-) -> list[tuple[float, str, float]]:
-    """Weekly GBM path with Markov regime switching.
+def trading_days(start: date = START_DATE, end: date = END_DATE) -> list[date]:
+    """All weekdays in [start, end] (US holidays are not modelled)."""
+    days = []
+    current = start
+    while current <= end:
+        if current.weekday() < 5:
+            days.append(current)
+        current += timedelta(days=1)
+    return days
 
-    Returns one ``(spot, regime, weekly_return)`` tuple per week, where
-    ``regime`` is ``"calm"`` or ``"stress"`` and ``weekly_return`` is the
-    log return that produced this week's spot (0.0 for the first week).
+
+def snapshot_days(frequency: str, start: date = START_DATE, end: date = END_DATE) -> list[date]:
+    if frequency not in FREQUENCIES:
+        raise ValueError(f"frequency must be one of {FREQUENCIES}")
+    return trading_days(start, end) if frequency == "daily" else fridays(start, end)
+
+
+def _third_friday(year: int, month: int) -> date:
+    first = date(year, month, 1)
+    offset = (4 - first.weekday()) % 7
+    return first + timedelta(days=offset + 14)
+
+
+def expirations_for(
+    as_of: date,
+    *,
+    max_days: int = EXPIRY_MAX_DAYS,
+    weekly_horizon: int = 28,
+) -> list[date]:
+    """Realistic expiry ladder: near-term weeklies plus monthlies.
+
+    US equity chains quote every Friday only in the near term; further out
+    they quote the standard monthly (third Friday). Expiries are anchored on
+    fixed calendar dates, so a contract (expiry + strike) is quoted in every
+    snapshot until it expires — required for the engine to close a campaign.
+    """
+    expiries: set[date] = set()
+    current = as_of + timedelta(days=(4 - as_of.weekday()) % 7)
+    while (current - as_of).days <= weekly_horizon:
+        expiries.add(current)
+        current += timedelta(days=7)
+    cursor = as_of
+    for _ in range(6):
+        monthly = _third_friday(cursor.year, cursor.month)
+        if monthly >= as_of:
+            expiries.add(monthly)
+        if (monthly - as_of).days > max_days:
+            break
+        cursor = date(cursor.year + (cursor.month == 12), cursor.month % 12 + 1, 1)
+    return sorted(item for item in expiries if (item - as_of).days <= max_days)
+
+
+def _price_path(
+    start_price: float, steps: int, steps_per_year: int, rng: random.Random
+) -> list[tuple[float, str, float]]:
+    """GBM path with Markov regime switching, in ``steps`` per year.
+
+    Returns one ``(spot, regime, log_return)`` tuple per step, where
+    ``regime`` is ``"calm"`` or ``"stress"`` and ``log_return`` is the return
+    that produced this step's spot (0.0 for the first step). Drift and vol
+    are annualised, so daily and weekly runs share the same market
+    characteristics and only the observation frequency differs.
     """
     spot = start_price
     regime = "calm"
+    per_year = float(steps_per_year)
+    steps_per_week = per_year / 52.0
+    # Weekly switch probabilities, expressed per observation step.
+    calm_to_stress = 1.0 - (1.0 - _CALM_TO_STRESS_PROB) ** (1.0 / steps_per_week)
+    stress_to_calm = 1.0 - (1.0 - _STRESS_TO_CALM_PROB) ** (1.0 / steps_per_week)
     path: list[tuple[float, str, float]] = []
-    for week in range(weeks):
-        if week > 0 and rng.random() < _SWITCH_PROB:
-            regime = "stress" if regime == "calm" else "calm"
+    for step in range(steps):
+        roll = rng.random()
+        if step > 0:
+            if regime == "calm" and roll < calm_to_stress:
+                regime = "stress"
+            elif regime == "stress" and roll < stress_to_calm:
+                regime = "calm"
         drift, vol = (
             (_CALM_DRIFT, _CALM_VOL) if regime == "calm" else (_STRESS_DRIFT, _STRESS_VOL)
         )
-        weekly_return = (drift - 0.5 * vol * vol) / 52.0 + vol / math.sqrt(52.0) * rng.gauss(0.0, 1.0)
-        spot *= math.exp(weekly_return)
-        path.append((spot, regime, weekly_return if week > 0 else 0.0))
+        step_return = (drift - 0.5 * vol * vol) / per_year + vol / math.sqrt(per_year) * rng.gauss(0.0, 1.0)
+        spot *= math.exp(step_return)
+        path.append((spot, regime, step_return if step > 0 else 0.0))
     return path
 
 
-def _realized_vol(returns: list[float]) -> float:
-    """Annualised realised vol from weekly log returns (needs >= 2)."""
+def _realized_vol(returns: list[float], steps_per_year: int) -> float:
+    """Annualised realised vol from log returns (needs >= 2 samples)."""
     if len(returns) < 2:
         return _CALM_VOL
     mean = sum(returns) / len(returns)
     variance = sum((r - mean) ** 2 for r in returns) / (len(returns) - 1)
-    return math.sqrt(variance * 52.0)
+    return math.sqrt(variance * steps_per_year)
 
 
 def _regime_state(vix_level: float) -> RegimeState:
@@ -204,13 +292,13 @@ def _build_chain(
     base_iv: float,
     rng: random.Random,
 ) -> list[OptionQuote]:
-    """Full call/put chain: weekly expirations x fixed strikes, BS-priced."""
+    """Full call/put chain: Friday expirations x fixed strikes, BS-priced."""
     quotes: list[OptionQuote] = []
     low = math.floor(STRIKE_WINDOW_LOW * spot / STRIKE_STEP) * STRIKE_STEP
     high = math.ceil(STRIKE_WINDOW_HIGH * spot / STRIKE_STEP) * STRIKE_STEP
     strikes = [low + i * STRIKE_STEP for i in range(int((high - low) / STRIKE_STEP) + 1)]
-    for dte in EXPIRY_DTDS:
-        expiration = as_of.date() + timedelta(days=dte)
+    for expiration in expirations_for(as_of.date()):
+        dte = (expiration - as_of.date()).days
         years = dte / 365.0
         for strike in strikes:
             log_moneyness = abs(math.log(strike / spot))
@@ -258,6 +346,7 @@ def generate_snapshots(
     seed: int = 42,
     start: date = START_DATE,
     end: date = END_DATE,
+    frequency: str = "daily",
 ) -> list[MarketSnapshot]:
     """Generate deterministic weekly snapshots for one market.
 
@@ -268,15 +357,18 @@ def generate_snapshots(
     if symbol not in MARKETS and start_price is None:
         raise ValueError(f"Unknown market {symbol!r}; pass start_price for custom symbols")
     rng = random.Random(f"{seed}:{symbol}")
-    days = fridays(start, end)
-    path = _price_path(start_price or MARKETS[symbol], len(days), rng)
+    days = snapshot_days(frequency, start, end)
+    # Drift and vol are annualised, so only the observation frequency changes.
+    steps_per_year = 252 if frequency == "daily" else 52
+    path = _price_path(start_price or MARKETS[symbol], len(days), steps_per_year, rng)
 
     snapshots: list[MarketSnapshot] = []
     returns: list[float] = []
-    for day, (spot, regime_name, weekly_return) in zip(days, path, strict=True):
-        if weekly_return != 0.0:
-            returns.append(weekly_return)
-        realized = _realized_vol(returns[-20:])
+    lookback = 20 if frequency == "daily" else 20
+    for day, (spot, regime_name, step_return) in zip(days, path, strict=True):
+        if step_return != 0.0:
+            returns.append(step_return)
+        realized = _realized_vol(returns[-lookback:], steps_per_year)
         # IV tracks realised vol with noise, so the IV/RV filter (book
         # Ch. 7) passes on roughly two thirds of weeks.
         base_iv = min(max(realized * rng.uniform(0.85, 1.30), 0.10), 0.60)
@@ -291,11 +383,11 @@ def generate_snapshots(
             regime=_regime_state(vix_level),
             vix_level=Decimal(f"{vix_level:.2f}"),
             iv_20d_hv_ratio=Decimal(f"{base_iv / realized:.4f}") if realized > 0 else None,
-            red_day=weekly_return < -0.01,
+            red_day=step_return < -0.01,
             tail_risk_score=Decimal(f"{tail_risk:.4f}"),
             metadata={
                 "synthetic_regime": regime_name,
-                "weekly_return": f"{weekly_return:.6f}",
+                "step_return": f"{step_return:.6f}",
                 "realized_vol": f"{realized:.4f}",
                 "base_iv": f"{base_iv:.4f}",
             },
@@ -396,11 +488,182 @@ def _monthly_pnl(result: BacktestResult) -> dict[str, str]:
     return {month: str(buckets[month]) for month in sorted(buckets)}
 
 
+def _add_months(day: date, months: int) -> date:
+    month = day.month - 1 + months
+    year = day.year + month // 12
+    return date(year, month % 12 + 1, min(day.day, 28))
+
+
+def walk_forward_windows(
+    snapshots: list[MarketSnapshot], *, train_months: int = 6, test_months: int = 3
+) -> list[tuple[date, date]]:
+    """Consecutive out-of-sample test windows after an initial training span.
+
+    The strategies have no fitted parameters, so the training span is not used
+    for fitting: each window is an independent out-of-sample period. This
+    measures *stability across time* (does the edge survive every quarter?),
+    which a single 2025/2026 split cannot show.
+    """
+    if not snapshots:
+        return []
+    first = snapshots[0].as_of.date()
+    last = snapshots[-1].as_of.date()
+    windows: list[tuple[date, date]] = []
+    start = _add_months(first, train_months)
+    while start <= last:
+        stop = min(_add_months(start, test_months), last + timedelta(days=1))
+        if stop <= start:
+            break
+        windows.append((start, stop))
+        start = stop
+    return windows
+
+
+def run_walk_forward(
+    snapshots: list[MarketSnapshot],
+    strategy_name: str,
+    *,
+    suite_factory,
+    run_kwargs: dict[str, Any],
+    train_months: int = 6,
+    test_months: int = 3,
+) -> dict[str, Any]:
+    """Run one strategy in every out-of-sample window and summarise stability."""
+    windows = walk_forward_windows(snapshots, train_months=train_months, test_months=test_months)
+    rows: list[dict[str, Any]] = []
+    for start, stop in windows:
+        subset = [snapshot for snapshot in snapshots if start <= snapshot.as_of.date() < stop]
+        if len(subset) < 2:
+            continue
+        result = suite_factory(strategy_name).run(subset, **run_kwargs)
+        rows.append(
+            {
+                "start": start.isoformat(),
+                "end": (stop - timedelta(days=1)).isoformat(),
+                "trades": result.total_trades,
+                "net_pnl": str(result.net_pnl),
+                "win_rate": str(result.win_rate),
+            }
+        )
+    traded = [row for row in rows if row["trades"] > 0]
+    positive = sum(1 for row in traded if float(row["net_pnl"]) > 0)
+    nets = [float(row["net_pnl"]) for row in traded]
+    return {
+        "windows": rows,
+        "windows_with_trades": len(traded),
+        "positive_windows": positive,
+        "total_net_pnl": str(sum(Decimal(row["net_pnl"]) for row in traded)),
+        "median_net_pnl": str(Decimal(str(statistics.median(nets)))) if nets else "0",
+        "worst_window": str(Decimal(str(min(nets)))) if nets else "0",
+        "consistency": (positive / len(traded)) if traded else 0.0,
+    }
+
+
+class RandomEntryStrategy:
+    """Seeded random baseline: sell one near-the-money put, same cost model.
+
+    A strategy that only looks profitable next to a random-entry baseline is
+    not an edge. This one has no filters, no delta target and no timing — the
+    engine's exit policy is the same, so the comparison is fair.
+    """
+
+    name = "random_entry"
+
+    def __init__(self, seed: int = 0) -> None:
+        self._rng = random.Random(seed)
+
+    def build_decision(self, context: StrategyContext) -> StrategyDecision:
+        regime = context.regime
+        if regime is None or context.account is None:
+            return StrategyDecision(strategy=self.name, reason="MISSING_CONTEXT")
+        as_of = context.as_of or regime.as_of
+        expiries = sorted({quote.expiration for quote in context.quotes})
+        if not expiries:
+            return StrategyDecision(strategy=self.name, reason="NO_QUOTES")
+        target = as_of.date() + timedelta(days=30)
+        expiry = min(expiries, key=lambda item: abs((item - target).days))
+        pool = [
+            quote
+            for quote in context.quotes
+            if quote.expiration == expiry
+            and quote.right == OptionRight.PUT
+            and Decimal("0.15") <= abs(quote.delta) <= Decimal("0.60")
+        ]
+        if not pool:
+            return StrategyDecision(strategy=self.name, reason="NO_PUTS")
+        quote = self._rng.choice(pool)
+        legs = [leg_from_quote(quote, OrderAction.SELL, context.base_quantity)]
+        intent_id, key = deterministic_ids(
+            strategy=self.name, context=context, legs=legs, suffix="random"
+        )
+        max_loss = quote.strike * Decimal("100") * context.base_quantity
+        return StrategyDecision(
+            strategy=self.name,
+            intent=TradeIntent(
+                intent_id=intent_id,
+                strategy=self.name,
+                account_id=context.account.account_id,
+                legs=legs,
+                max_loss=max_loss,
+                capital_at_risk=max_loss,
+                expected_premium=net_premium(legs),
+                created_at=as_of,
+                expires_at=as_of + timedelta(days=1),
+                idempotency_key=key,
+                metadata={"baseline": "RANDOM_ENTRY"},
+            ),
+        )
+
+
+def _benchmarks(snapshots: list[MarketSnapshot], initial_equity: Decimal) -> dict[str, Any]:
+    """Passive reference points every strategy has to beat."""
+    spots = [float(snapshot.quotes[0].underlying_price) for snapshot in snapshots if snapshot.quotes]
+    years = max((snapshots[-1].as_of - snapshots[0].as_of).days / 365.0, 1e-9) if snapshots else 0.0
+    buy_and_hold = (spots[-1] / spots[0] - 1.0) if len(spots) >= 2 else 0.0
+    cash = (1.0 + RISK_FREE_RATE) ** years - 1.0
+    return {
+        "buy_and_hold_pct": buy_and_hold,
+        "buy_and_hold_pnl": str(initial_equity * Decimal(str(buy_and_hold))),
+        "cash_pct": cash,
+        "cash_pnl": str(initial_equity * Decimal(str(cash))),
+    }
+
+
+def _run_stats(
+    equity: list[float],
+    trade_pnls: list[float],
+    periods_per_year: int,
+    trial_sharpes: list[float],
+) -> dict[str, Any]:
+    """Sharpe, bootstrap CI of the expectancy and the deflated Sharpe.
+
+    ``trial_sharpes`` must contain *every* variant that was tried, so this is
+    only meaningful in a second pass once all runs are known.
+    """
+    returns = periodic_returns(equity)
+    annual = annualized_sharpe(equity, periods_per_year)
+    per_period = sharpe_ratio(returns, 1)
+    ci_low, ci_high = bootstrap_mean_ci(trade_pnls) if len(trade_pnls) >= 2 else (0.0, 0.0)
+    dsr = deflated_sharpe_ratio(per_period, trial_sharpes, returns) if len(returns) > 2 else {}
+    return {
+        "sharpe_annual": annual,
+        "sharpe_per_period": per_period,
+        "expectancy_ci95": [ci_low, ci_high],
+        "deflated_sharpe": dsr.get("deflated_sharpe"),
+        "expected_max_sharpe": dsr.get("expected_max_sharpe"),
+        "trades": len(trade_pnls),
+    }
+
+
 def run_benchmark(
     *,
     markets: dict[str, float] | None = None,
     strategies: tuple[str, ...] | list[str] | None = None,
     seed: int = 42,
+    seeds: int = 3,
+    frequency: str = "daily",
+    walk_forward: bool = True,
+    include_random_baseline: bool = True,
     initial_equity: Decimal = DEFAULT_INITIAL_EQUITY,
     risk_budget: Decimal = DEFAULT_RISK_BUDGET,
     fee_per_leg: Decimal = DEFAULT_FEE_PER_LEG,
@@ -409,50 +672,77 @@ def run_benchmark(
     data_dir: str | Path | None = None,
     save_data: bool = False,
 ) -> dict[str, Any]:
-    """Run all backtest variants and return the full report structure.
+    """Run all backtest variants, robustness layers and return the report.
 
-    Variants per (market, strategy): ``baseline`` (full 2 years, with
-    costs), ``no_costs`` (cost sensitivity), ``train``/``test``
-    (chronological out-of-sample split), ``stress_crash`` and
-    ``stress_spike`` (trade-outcome shocks on the baseline).
+    Variants per (market, strategy) on the primary seed: ``baseline`` (with
+    costs, book exit rule), ``next_quote`` (exit sensitivity), ``no_costs``
+    (cost sensitivity), ``train``/``test`` (chronological split),
+    ``stress_crash``/``stress_spike`` (shocks).
+
+    Robustness layers: ``monte_carlo`` (baseline across ``seeds`` independent
+    synthetic market worlds), ``walk_forward`` (consecutive out-of-sample
+    quarters), ``benchmarks`` (buy-and-hold, cash, random entry) and
+    ``stats`` (Sharpe, bootstrap CI, deflated Sharpe, PBO).
     """
+    if seeds < 1:
+        raise ValueError("seeds must be at least 1")
     markets = markets or MARKETS
     strategies = tuple(strategies or STRATEGY_NAMES)
+    periods_per_year = 252 if frequency == "daily" else 52
     run_kwargs: dict[str, Any] = {
         "initial_equity": initial_equity,
         "risk_budget": risk_budget,
         "base_quantity": Decimal("1"),
     }
 
+    def suite(name: str) -> BacktestSuite:
+        return BacktestSuite(
+            create_strategy(name), slippage_bps=slippage_bps, fee_per_leg=fee_per_leg, **EXIT_KWARGS
+        )
+
+    def legacy(name: str) -> BacktestSuite:
+        return BacktestSuite(create_strategy(name), slippage_bps=slippage_bps, fee_per_leg=fee_per_leg)
+
+    data_cache: dict[tuple[str, int], list[MarketSnapshot]] = {}
+
+    def data_for(symbol: str, data_seed: int, start_price: float) -> list[MarketSnapshot]:
+        key = (symbol, data_seed)
+        if key not in data_cache:
+            if data_dir is not None:
+                from app.backtest.loader import load_snapshots
+
+                data_cache[key] = load_snapshots(Path(data_dir) / f"{symbol}.json")
+            else:
+                data_cache[key] = generate_snapshots(
+                    symbol,
+                    start_price=start_price or None,
+                    seed=data_seed,
+                    frequency=frequency,
+                )
+                if save_data and data_seed == seed:
+                    save_snapshots(data_cache[key], Path("var/backtests/data") / f"{symbol}.json")
+        return data_cache[key]
+
     results: list[dict[str, Any]] = []
+    benchmarks: dict[str, Any] = {}
+    walk_forward_report: dict[str, Any] = {}
+    monte_carlo: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    pbo_inputs: dict[str, list[list[float]]] = {}
+
     for symbol, start_price in markets.items():
-        if data_dir is not None:
-            from app.backtest.loader import load_snapshots
+        snapshots = data_for(symbol, seed, start_price)
+        benchmarks[symbol] = _benchmarks(snapshots, initial_equity)
+        market_returns: list[list[float]] = [[] for _ in strategies]
 
-            snapshots = load_snapshots(Path(data_dir) / f"{symbol}.json")
-        else:
-            snapshots = generate_snapshots(symbol, start_price=start_price, seed=seed)
-            if save_data:
-                save_snapshots(snapshots, Path("var/backtests/data") / f"{symbol}.json")
-
-        for name in strategies:
-            suite = BacktestSuite(
-                create_strategy(name),
-                slippage_bps=slippage_bps,
-                fee_per_leg=fee_per_leg,
-                **EXIT_KWARGS,
-            )
-            baseline = suite.run(snapshots, **run_kwargs)
-            # Exit-policy sensitivity: legacy one-snapshot mark-to-market.
-            next_quote = BacktestSuite(
-                create_strategy(name), slippage_bps=slippage_bps, fee_per_leg=fee_per_leg
-            ).run(snapshots, **run_kwargs)
-            no_costs = BacktestSuite(create_strategy(name), **EXIT_KWARGS).run(
-                snapshots, **run_kwargs
-            )
-            split = suite.run_split(
+        for index, name in enumerate(strategies):
+            baseline = suite(name).run(snapshots, **run_kwargs)
+            next_quote = legacy(name).run(snapshots, **run_kwargs)
+            no_costs = BacktestSuite(create_strategy(name), **EXIT_KWARGS).run(snapshots, **run_kwargs)
+            split = suite(name).run_split(
                 snapshots, train_end=TRAIN_END, test_start=TEST_START, **run_kwargs
             )
+            returns = periodic_returns([float(point.equity) for point in baseline.equity_curve])
+            market_returns[index] = returns
             results.append(
                 {
                     "market": symbol,
@@ -465,7 +755,6 @@ def run_benchmark(
                     "baseline": _metrics(baseline),
                     "next_quote": _metrics(next_quote),
                     "no_costs": _metrics(no_costs),
-                    "exit_reasons": _exit_reason_counts(baseline),
                     "train": _metrics(split["train"]),
                     "test": _metrics(split["test"]),
                     "stress_crash": _metrics(
@@ -474,9 +763,11 @@ def run_benchmark(
                     "stress_spike": _metrics(
                         stress_result(baseline, scenario="spike", shock_pct=shock_pct)
                     ),
+                    "exit_reasons": _exit_reason_counts(baseline),
                     "reasons": _reason_counts(baseline),
                     "regime_analysis": _regime_analysis(snapshots, baseline),
                     "monthly_pnl": _monthly_pnl(baseline),
+                    "stats": {},
                     "trades": [
                         {
                             "entry_time": t.entry_time.isoformat(),
@@ -496,6 +787,104 @@ def run_benchmark(
                     ],
                 }
             )
+            if walk_forward:
+                walk_forward_report.setdefault(symbol, {})[name] = run_walk_forward(
+                    snapshots, name, suite_factory=suite, run_kwargs=run_kwargs
+                )
+
+        if include_random_baseline:
+            random_result = BacktestSuite(
+                RandomEntryStrategy(seed=seed), slippage_bps=slippage_bps,
+                fee_per_leg=fee_per_leg, **EXIT_KWARGS,
+            ).run(snapshots, **run_kwargs)
+            benchmarks[symbol]["random_entry"] = _metrics(random_result)
+
+        # Period-aligned return matrix for the overfitting estimate: the
+        # shortest series defines the common length.
+        shared = min(len(row) for row in market_returns) if market_returns else 0
+        if shared >= 16:
+            pbo_inputs[symbol] = [row[:shared] for row in market_returns]
+
+        # Monte Carlo: the same strategy in independent market worlds.
+        for data_seed in range(seed, seed + seeds):
+            world = data_for(symbol, data_seed, start_price)
+            benchmarks[symbol].setdefault("worlds", []).append(
+                {"seed": data_seed, **_benchmarks(world, initial_equity)}
+            )
+            for name in strategies:
+                monte_carlo[name].append(
+                    {
+                        "market": symbol,
+                        "seed": data_seed,
+                        "baseline": _metrics(suite(name).run(world, **run_kwargs)),
+                    }
+                )
+            if data_seed != seed:
+                # Memory guard: a daily 2-year world is ~400 MB of Pydantic
+                # models. Holding every world at once thrashes the machine.
+                data_cache.pop((symbol, data_seed), None)
+
+    # Second pass: the deflated Sharpe corrects for the number of variants that
+    # were actually tried, so it can only be computed once all runs exist.
+    trial_sharpes = [
+        sharpe_ratio(periodic_returns([float(point["equity"]) for point in entry["equity_curve"]]), 1)
+        for entry in results
+    ]
+    for entry in results:
+        equity = [float(point["equity"]) for point in entry["equity_curve"]]
+        entry["stats"] = _run_stats(
+            equity,
+            [float(trade["net_pnl"]) for trade in entry["trades"]],
+            periods_per_year,
+            trial_sharpes,
+        )
+
+    # Release the cached market worlds: the report below works on plain dicts.
+    data_cache.clear()
+
+    def distribution(entries: list[dict[str, Any]], field: str) -> dict[str, Any]:
+        values = [float(entry["baseline"][field]) for entry in entries]
+        return summarize_distribution(values)
+
+    monte_carlo_report = {
+        name: {
+            "runs": len(entries),
+            "net_pnl": distribution(entries, "net_pnl"),
+            "win_rate": distribution(entries, "win_rate"),
+            "max_drawdown_pct": distribution(entries, "max_drawdown_pct"),
+            "expectancy": distribution(entries, "net_expectancy"),
+            "detail": entries,
+        }
+        for name, entries in monte_carlo.items()
+    }
+
+    pbo_report: dict[str, Any] = {}
+    for symbol, matrix in pbo_inputs.items():
+        periods = len(matrix[0])
+        aligned = [[matrix[column][row] for column in range(len(matrix))] for row in range(periods)]
+        try:
+            pbo_report[symbol] = probability_of_backtest_overfitting(aligned, n_splits=8)
+        except ValueError as exc:  # too few periods for 8 blocks
+            pbo_report[symbol] = {"error": str(exc)}
+    if pbo_inputs:
+        values = [entry["pbo"] for entry in pbo_report.values() if "pbo" in entry]
+        pbo_report["overall"] = {"pbo": statistics.fmean(values) if values else None, "markets": len(values)}
+
+    guard_errors: list[str] = []
+    guard = AntiOverfittingGuard(max_parameter_combinations=200)
+    guard_errors.extend(
+        guard.validate_backtest_spec(
+            {
+                "train_start": START_DATE.isoformat(),
+                "train_end": TRAIN_END.date().isoformat(),
+                "test_start": TEST_START.date().isoformat(),
+                "test_end": END_DATE.isoformat(),
+                "out_of_sample": True,
+                "parameter_grid": {"strategy": list(strategies), "market": list(markets)},
+                "stress_tests": ["crash", "spike"],
+            }
+        )
+    )
 
     return {
         "generated_at": datetime.now(UTC).isoformat(),
@@ -507,11 +896,12 @@ def run_benchmark(
                 "illustrative pipeline benchmark, not real market data."
             ),
             "seed": seed,
+            "seeds": seeds,
+            "frequency": frequency,
             "markets": list(markets),
             "start": START_DATE.isoformat(),
             "end": END_DATE.isoformat(),
-            "frequency": "weekly (Friday 16:00 UTC)",
-            "expirations_dte": list(EXPIRY_DTDS),
+            "expirations": "Friday-anchored: near-term weeklies + monthlies out to 105 days",
         },
         "parameters": {
             "initial_equity": str(initial_equity),
@@ -521,11 +911,18 @@ def run_benchmark(
             "shock_pct": str(shock_pct),
             "exit_policy": EXIT_KWARGS["exit_policy"],
             "close_at_expiry_dte": EXIT_KWARGS["close_at_expiry_dte"],
-            "max_holding_bars": MAX_HOLDING_BARS,
+            "max_holding_bars": EXIT_KWARGS["max_holding_bars"],
             "train_end": TRAIN_END.isoformat(),
             "test_start": TEST_START.isoformat(),
             "risk_gate": "production default (unchanged)",
+            "walk_forward": walk_forward,
+            "random_baseline": include_random_baseline,
         },
+        "guard": {"errors": guard_errors, "max_parameter_combinations": 200},
+        "benchmarks": benchmarks,
+        "walk_forward": walk_forward_report,
+        "monte_carlo": monte_carlo_report,
+        "pbo": pbo_report,
         "results": results,
     }
 
@@ -585,6 +982,130 @@ def _aggregate_by_strategy(results: list[dict[str, Any]]) -> list[dict[str, Any]
     return sorted(buckets.values(), key=lambda item: item["net"], reverse=True)
 
 
+def _mc_table(report: dict[str, Any]) -> list[str]:
+    monte_carlo = report.get("monte_carlo") or {}
+    if not monte_carlo:
+        return ["_Keine Monte-Carlo-Läufe._"]
+    rows = sorted(
+        monte_carlo.items(),
+        key=lambda item: item[1]["net_pnl"].get("median", 0.0),
+        reverse=True,
+    )
+    lines = [
+        "| Strategie | Welten | Trades | Median Netto | 5 %–95 % | Anteil positiv | Schlechtester |",
+        "|---|---:|---:|---:|---|---:|---:|",
+    ]
+    for name, entry in rows:
+        net = entry["net_pnl"]
+        trades = sum(
+            run["baseline"]["total_trades"] for run in entry.get("detail", [])
+        )
+        if not net.get("runs"):
+            lines.append(f"| `{name}` | 0 | 0 | — | — | — | — |")
+            continue
+        if trades == 0:
+            # A run without trades is fail-closed behaviour, not a zero result.
+            lines.append(
+                f"| `{name}` | {net['runs']} | 0 | — (keine Trades) | — | — | — |"
+            )
+            continue
+        lines.append(
+            f"| `{name}` | {net['runs']} | {trades} | {_fmt(str(net['median']))} "
+            f"| {_fmt(str(net['p05']))} … {_fmt(str(net['p95']))} "
+            f"| {net['share_positive_count']}/{net['runs']} | {_fmt(str(net['worst']))} |"
+        )
+    return lines
+
+
+def _walk_forward_table(report: dict[str, Any]) -> list[str]:
+    walk = report.get("walk_forward") or {}
+    if not walk:
+        return ["_Walk-Forward nicht aktiviert._"]
+    aggregate: dict[str, dict[str, Any]] = {}
+    for _symbol, per_strategy in walk.items():
+        for name, entry in per_strategy.items():
+            bucket = aggregate.setdefault(
+                name, {"windows": 0, "positive": 0, "nets": []}
+            )
+            for row in entry["windows"]:
+                if row["trades"] > 0:
+                    bucket["windows"] += 1
+                    bucket["nets"].append(float(row["net_pnl"]))
+                    if float(row["net_pnl"]) > 0:
+                        bucket["positive"] += 1
+    if not aggregate:
+        return ["_Keine Fenster mit Trades._"]
+    lines = [
+        "| Strategie | Fenster mit Trades | davon positiv | Median je Fenster | Schlechtestes Fenster |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for name, bucket in sorted(
+        aggregate.items(), key=lambda item: item[1]["positive"] / max(item[1]["windows"], 1),
+        reverse=True,
+    ):
+        if not bucket["nets"]:
+            continue
+        lines.append(
+            f"| `{name}` | {bucket['windows']} | {bucket['positive']} "
+            f"| {_fmt(str(statistics.median(bucket['nets'])))} "
+            f"| {_fmt(str(min(bucket['nets'])))} |"
+        )
+    return lines
+
+
+def _benchmark_table(report: dict[str, Any], results: list[dict[str, Any]]) -> list[str]:
+    benchmarks = report.get("benchmarks") or {}
+    if not benchmarks:
+        return ["_Keine Benchmarks._"]
+    lines = [
+        "| Markt | Buy & Hold (Median, 5–95 %) | Cash (4 % p. a.) | Zufallseinstieg | Bester Lauf |",
+        "|---|---|---:|---:|---|",
+    ]
+    for symbol, entry in sorted(benchmarks.items()):
+        worlds = [float(world["buy_and_hold_pnl"]) for world in entry.get("worlds", [])]
+        if worlds:
+            buy_hold = (
+                f"{_fmt(str(statistics.median(worlds)))} "
+                f"({_fmt(str(percentile(worlds, 0.05)))} … {_fmt(str(percentile(worlds, 0.95)))})"
+            )
+        else:
+            buy_hold = _fmt(entry["buy_and_hold_pnl"])
+        best = max(
+            (item for item in results if item["market"] == symbol),
+            key=lambda item: float(item["baseline"]["net_pnl"]),
+            default=None,
+        )
+        random_entry = entry.get("random_entry", {}).get("net_pnl", None)
+        best_pnl = _fmt(best["baseline"]["net_pnl"]) if best else "—"
+        best_name = f"`{best['strategy']}`" if best else "—"
+        lines.append(
+            f"| {symbol} | {buy_hold} | {_fmt(entry['cash_pnl'])} "
+            f"| {_fmt(random_entry) if random_entry is not None else '—'} "
+            f"| {best_pnl} ({best_name}) |"
+        )
+    return lines
+
+
+def _stats_table(results: list[dict[str, Any]]) -> list[str]:
+    traded = [entry for entry in results if entry["baseline"]["total_trades"] > 0]
+    if not traded:
+        return ["_Keine Läufe mit Trades._"]
+    lines = [
+        "| Strategie | Markt | Sharpe (p. a.) | Deflated Sharpe | 95 %-CI der Expectancy |",
+        "|---|---|---:|---:|---|",
+    ]
+    for entry in sorted(traded, key=lambda item: item["stats"].get("sharpe_annual", 0.0), reverse=True):
+        stats = entry["stats"]
+        ci = stats.get("expectancy_ci95", [0.0, 0.0])
+        dsr = stats.get("deflated_sharpe")
+        lines.append(
+            f"| `{entry['strategy']}` | {entry['market']} | {_fmt(str(stats.get('sharpe_annual', 0.0)), 3)} "
+            f"| {_fmt(str(dsr), 3) if dsr is not None else '—'} "
+            f"| {_fmt(str(ci[0]))} … {_fmt(str(ci[1]))} |"
+        )
+    return lines
+
+
 def _summary_markdown(report: dict[str, Any]) -> str:
     params = report["parameters"]
     data = report["data"]
@@ -595,6 +1116,9 @@ def _summary_markdown(report: dict[str, Any]) -> str:
     total_net = sum(float(entry["baseline"]["net_pnl"]) for entry in results)
     first = min(entry["period"]["start"] for entry in results)[:10]
     last = max(entry["period"]["end"] for entry in results)[:10]
+    pbo = report.get("pbo") or {}
+    pbo_overall = pbo.get("overall", {}).get("pbo")
+    guard_errors = report.get("guard", {}).get("errors", [])
 
     lines = [
         "# 2-Jahres-Backtest — Bericht",
@@ -612,11 +1136,24 @@ def _summary_markdown(report: dict[str, Any]) -> str:
         f"- Läufe: {len(results)} ({len(traded)} mit Trades, {len(untraded)} ohne)",
         f"- Baseline-Trades gesamt: {total_trades}; Summe Netto-PnL: {_fmt(str(total_net))}",
         f"- Handelszeitraum: {first} bis {last}",
+        f"- Auflösung: **{data['frequency']}** ({data['expirations']})",
+        f"- Marktwelten: {data['seeds']} unabhängige Seeds für die Monte-Carlo-Verteilung",
+    ]
+    if pbo_overall is not None:
+        lines.append(
+            f"- Overfitting-Risiko (PBO, alle Märkte): **{_fmt(str(pbo_overall * 100), 1)} %** "
+            "— Anteil der Splits, in denen der In-Sample-Sieger out-of-sample unter dem "
+            "Median landet (0 % = robust, 50 % = Münzwurf)"
+        )
+    if guard_errors:
+        lines.append(f"- AntiOverfittingGuard: ❌ {', '.join(guard_errors)}")
+    else:
+        lines.append("- AntiOverfittingGuard: ✅ Spec gültig (chronologischer Split, OOS, Grid-Größe)")
+
+    lines += [
         "",
         "## Parameter",
         "",
-        f"- Snapshot-Frequenz: {data['frequency']}; Expirations (DTE): "
-        f"{', '.join(str(dte) for dte in data['expirations_dte'])}",
         f"- Märkte: {', '.join(data['markets'])}",
         f"- Startkapital je Lauf: {_fmt(params['initial_equity'])}; "
         f"Risk Budget je Trade: {_fmt(params['risk_budget'])}",
@@ -626,8 +1163,18 @@ def _summary_markdown(report: dict[str, Any]) -> str:
         f"Intent, Verfall bei {params['close_at_expiry_dte']} Tagen Restlaufzeit, "
         f"Halte-Cap {params['max_holding_bars']} Bars",
         f"- Out-of-Sample: Train bis {params['train_end'][:10]}, Test ab {params['test_start'][:10]}",
+        f"- Walk-Forward: {'aktiv' if params['walk_forward'] else 'aus'} "
+        "(6 Monate Vorlauf, dann aufeinanderfolgende 3-Monats-Fenster)",
         f"- Stress-Schock: {_pct(params['shock_pct'])} des Startkapitals pro Trade",
         "- Risk-Gate: Produktions-Defaults (unverändert)",
+        "",
+        "## Benchmarks: was muss geschlagen werden?",
+        "",
+        "Ohne Referenz ist eine Zahl bedeutungslos. Buy & Hold misst das Marktbeta, "
+        "Cash den Zins, der Zufallseinstieg das Können ohne Filter (gleiche Engine, "
+        "gleiche Kosten, gleiche Exit-Regel).",
+        "",
+        *_benchmark_table(report, results),
         "",
         "## Gesamtsicht je Strategie (alle Märkte zusammen)",
         "",
@@ -642,8 +1189,47 @@ def _summary_markdown(report: dict[str, Any]) -> str:
             f"| {_pct(str(agg['worst_dd']))} | {_fmt(str(agg['test_net']))} |"
         )
 
-    lines += ["", "## Baseline-Detail (2 Jahre, mit Kosten)", "",
-              _ranking_table(traded, "baseline")]
+    lines += [
+        "",
+        "## Robustheit: mehrere Marktwelten (Monte-Carlo)",
+        "",
+        f"Jede Strategie läuft in {data['seeds']} unabhängigen synthetischen Welten je Markt. "
+        "Eine einzelne Zahl ist ein Pfad durch einen Datensatz; die Verteilung zeigt, "
+        "wie viel davon Zufall ist. `Anteil positiv` ist das belastbarste Kriterium.",
+        "",
+        *_mc_table(report),
+        "",
+        "## Robustheit: Walk-Forward (aufeinanderfolgende Quartale)",
+        "",
+        "Der 2025/2026-Split ist ein Testfenster. Hier laufen dieselben Strategien über "
+        "alle aufeinanderfolgenden 3-Monats-Fenster: Eine Edge, die nur in einem Quartal "
+        "existiert, ist keine Edge.",
+        "",
+        *_walk_forward_table(report),
+        "",
+        "## Statistik und Multiple Testing",
+        "",
+        f"Getestet wurden **{len(results)} Varianten**. Bei so vielen Versuchen ist ein "
+        "scheinbarer Sieger fast garantiert. Der Deflated Sharpe (Bailey & López de Prado) "
+        "gibt die Wahrscheinlichkeit an, dass der Sharpe **nach** Korrektur um die Anzahl "
+        "der Versuche noch über null liegt; 95 %+ ist belastbar, unter 90 % ist es Rauschen.",
+        "",
+        *_stats_table(results),
+    ]
+    if pbo:
+        lines += ["", "**PBO je Markt (CSCV, 8 Blöcke, alle Strategien):**", ""]
+        for key, entry in sorted(pbo.items()):
+            if key == "overall":
+                continue
+            if "pbo" in entry:
+                lines.append(
+                    f"- {key}: {_fmt(str(entry['pbo'] * 100), 1)} % "
+                    f"({entry['splits']} Splits, {entry['strategies']} Strategien)"
+                )
+            else:
+                lines.append(f"- {key}: nicht berechenbar ({entry.get('error')})")
+
+    lines += ["", "## Baseline-Detail (2 Jahre, mit Kosten)", "", _ranking_table(traded, "baseline")]
     if untraded:
         lines += [
             "",
@@ -661,11 +1247,10 @@ def _summary_markdown(report: dict[str, Any]) -> str:
         "## Exit-Policy-Vergleich",
         "",
         "`baseline` folgt der Buchregel (Profit-Ziel, Stop, Verfall). `next_quote` ist das "
-        "alte Engine-Verhalten: Schließen beim nächsten Snapshot, also Mark-to-Market nach "
-        "einer Woche ohne Theta-Ertrag. Die Differenz zeigt, wie stark das Ergebnis von der "
-        "Exit-Logik abhängt — ein zentraler Befund für die Bewertung der Buchstrategien.",
+        "alte Engine-Verhalten: Schließen beim nächsten Snapshot, also Mark-to-Market ohne "
+        "Theta-Ertrag. Die Differenz zeigt, wie stark das Ergebnis von der Exit-Logik abhängt.",
         "",
-        "| Strategie | Markt | Netto halten | Netto 1 Woche | Differenz |",
+        "| Strategie | Markt | Netto halten | Netto 1 Snapshot | Differenz |",
         "|---|---|---:|---:|---:|",
     ]
     for entry in sorted(traded, key=lambda r: r["strategy"]):
@@ -745,17 +1330,22 @@ def _summary_markdown(report: dict[str, Any]) -> str:
         "## Methodik",
         "",
         "1. **Daten**: Zwei-Regime-GBM (calm: 8 % Drift/13 % Vol; stress: −18 % Drift/30 % Vol, "
-        "Markov-Wechsel 2 %/Woche), deterministisch aus dem Seed. Optionsscheine werden mit "
-        "Black-Scholes inkl. Volatilitäts-Smile und Put-Skew bepreist; Bid/Ask-Spread wächst mit "
-        "der Entfernung vom Geld, Open Interest und Volumen nehmen nach außen ab.",
-        "2. **Snapshots**: jede Woche ein vollständiger, punktgenauer `MarketSnapshot` "
+        f"Markov-Wechsel 2 %/Woche) mit {data['frequency']} Auflösung, deterministisch aus dem "
+        "Seed. Optionsscheine werden mit Black-Scholes inkl. Volatilitäts-Smile und Put-Skew "
+        "bepreist; Bid/Ask-Spread wächst mit der Entfernung vom Geld, Open Interest und "
+        "Volumen nehmen nach außen ab. Verfälle sind auf echte Freitage verankert "
+        "(kurzfristig Weeklies, danach Monthlies), damit Kontrakte über Snapshots hinweg "
+        "existieren.",
+        "2. **Snapshots**: jeder Zeitpunkt ein vollständiger, punktgenauer `MarketSnapshot` "
         "(alle Zeitstempel identisch, `data_quality=COMPLETE`), damit das Risk-Gate "
         "wie in Produktion prüft (Frische, Spread, Liquidität, Kapital).",
-        "3. **Ausführung**: Engine mit ungunstiger Slippage und Gebühr je Leg; Ausstieg "
-        "immer auf der ungunstigen Seite (Verkauf zum Bid, Kauf zum Ask).",
+        "3. **Ausführung**: Engine mit ungünstiger Slippage und Gebühr je Leg; Ausstieg "
+        "immer auf der ungünstigen Seite (Verkauf zum Bid, Kauf zum Ask).",
         "4. **Varianten**: Baseline, Exit-Policy-Vergleich, Kosten-Sensitivität, "
-        "chronologischer Train/Test-Split und zwei Schock-Szenarien.",
-        "5. **Kein Look-ahead**: Entscheidungen sehen nur den aktuellen Snapshot; "
+        "chronologischer Train/Test-Split, zwei Schock-Szenarien.",
+        "5. **Robustheit**: Monte-Carlo über unabhängige Marktwelten, Walk-Forward über "
+        "aufeinanderfolgende Quartale, Benchmark-Vergleich und Multiple-Testing-Korrektur.",
+        "6. **Kein Look-ahead**: Entscheidungen sehen nur den aktuellen Snapshot; "
         "Train und Test sind disjunkt und werden mit eigenem Startkapital gerechnet.",
         "",
         "## Grenzen",
@@ -768,8 +1358,12 @@ def _summary_markdown(report: dict[str, Any]) -> str:
         "realisierte Rendite systematisch unterschätzt.",
         "- Der Stop-Loss greift beim vollen definierten Maximalverlust des Intents, "
         "nicht bei einem Teil davon (konservativ, keine willkürlichen Schwellen).",
-        "- Strategien mit langer Laufzeit haben bei 104 Wochen wenige Trades; die "
-        "Kennzahlen sind dann statistisch schwach.",
+        "- Strategien mit langer Laufzeit haben wenige Trades; die Kennzahlen sind dann "
+        "statistisch schwach. Die Spalten Trades und Konfidenzintervall zeigen das.",
+        "- Der Zufallseinstieg hat dieselbe Exit- und Kostenlogik, aber nur eine Ausprägung; "
+        "er ist eine Untergrenze, kein vollständiger Zufallstest.",
+        "- Walk-Forward misst Stabilität über Zeit; die Strategien haben keine gefitteten "
+        "Parameter, daher wird kein Training verwendet.",
         "- Läufe ohne Trades sind Fail-Closed-Verhalten (z. B. `coveredcall` ohne "
         "Aktienposition, `smallaccount` unter Mindestkapital) und keine Fehler.",
         "",

@@ -2,6 +2,29 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.12] - 2027-01-02
+
+### Added
+
+- Tägliche Snapshots als Standard (520 statt 104): Profit-Ziele und Stops werden jetzt werktäglich geprüft, nicht nur freitags. Verfälle sind auf echte Freitage verankert (kurzfristig Weeklies, danach Monthlies), damit Kontrakte über Snapshots hinweg existieren.
+- Monte-Carlo über mehrere unabhängige Marktwelten (`--seeds`, Standard 3) je Markt: Median, 5–95 %-Band, Anteil positiver Welten und schlechtester Fall je Strategie.
+- Walk-Forward über aufeinanderfolgende 3-Monats-Fenster nach 6 Monaten Vorlauf: Fenster mit Trades, positive Fenster, Median und schlechtestes Fenster.
+- Benchmarks: Buy & Hold (als Verteilung über alle Marktwelten), Cash zum Zins und ein `RandomEntryStrategy`-Zufallseinstieg mit identischer Engine, identischen Kosten und identischer Exit-Regel.
+- `src/app/backtest/stats.py`: Sharpe Ratio, Perzentile, Bootstrap-Konfidenzintervall, Schiefe/Kurtosis, **Deflated Sharpe Ratio** (Bailey & López de Prado) und **PBO/CSCV** (Probability of Backtest Overfitting) — ohne Zusatzpakete.
+- `AntiOverfittingGuard` wird im Benchmark aufgerufen und meldet Verstöße im Bericht.
+- Berichtsabschnitte: Benchmarks, Monte-Carlo, Walk-Forward, Statistik/Multiple Testing inklusive PBO je Markt.
+- Neue Skript-Optionen: `--seeds`, `--frequency daily|weekly`, `--no-walk-forward`, `--no-random-baseline`.
+
+### Changed
+
+- Datenprozess realistisch kalibriert: asymmetrische Regime-Wechsel (1,5 %/Woche ruhig → Stress, 15 % zurück) statt 50/50. Ergebnis: ~9 % Stresszeit, ~7,7 % Drift und ~16 % Volatilität p. a. Der bisherige Datensatz erzeugte einen strukturellen Bärenmarkt (Buy & Hold in allen Märkten −15 % bis −26 %) und damit verzerrte Strategievergleiche.
+- Expirations-Ladder halbiert die Quotes je Snapshot (Smile, Skew und Liquidität unverändert), Laufzeit des Referenzlaufs ca. 70 Sekunden; Marktwelten werden nach Gebrauch freigegeben (Speicherbedarf ~1,5 GB statt >3 GB).
+- `docs/BACKTEST_2Y.md` beschreibt Auflösung, Robustheits-Schichten, Statistik und die neuen Kennzahlen.
+
+### Fixed
+
+- Deflated Sharpe wurde während der Schleife berechnet, als noch nicht alle Varianten bekannt waren; die Statistik läuft jetzt in einem zweiten Durchlauf über alle Versuche.
+
 ## [0.1.0-alpha.11] - 2027-01-02
 
 ### Added

@@ -1,6 +1,6 @@
 # Optinshandel1 — Options-Research und Paper-Trading
 
-**Version:** `0.1.0-alpha.11`
+**Version:** `0.1.0-alpha.12`
 
 **Status:** Alpha · nur Paper-Handel (kein echtes Geld) · Standard `EXECUTION_MODE=SHADOW_PAPER`
 
@@ -38,7 +38,7 @@ Ohne Schlüssel und Netz ausprobieren: `make demo`, `make tui`.
 | Dashboard, TUI | Beobachten und Kill-Switch | [Oberflächen](docs/DASHBOARD_UND_TUI.md) |
 | Trading-Journal | Kennzahlen, Grafiken, Handelsbuch, Notizen, CSV | [Journal](docs/JOURNAL.md) |
 | Backtest, Shadow | Auswertung mit Kosten, Out-of-Sample, Stresstest | [Backtesting](docs/BACKTESTING.md) |
-| 2-Jahres-Backtest | Alle Strategien über zwei Jahre, sieben Varianten, Berichte | [2-Jahres-Backtest](docs/BACKTEST_2Y.md) |
+| 2-Jahres-Backtest | Alle Strategien über zwei Jahre täglich, Monte-Carlo, Walk-Forward, Deflated Sharpe/PBO | [2-Jahres-Backtest](docs/BACKTEST_2Y.md) |
 | Strategien | 17 Strategien, u. a. `putspread`, `playbook3535`, `amp122` und 14 Buchstrategien | [Strategien](docs/STRATEGIES.md) |
 | Datenquellen, Broker | Massive, Sugra, Yahoo; Sandbox, Alpaca Paper | [Adapter](docs/ADAPTERS.md) |
 

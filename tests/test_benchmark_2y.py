@@ -6,6 +6,7 @@ profit target, the defined max loss, expiration and a holding cap.
 """
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -72,14 +73,16 @@ def test_hold_policy_keeps_the_campaign_open_past_one_snapshot():
 
 def test_benchmark_unknown_market_requires_explicit_price():
     with pytest.raises(ValueError, match="Unknown market"):
-        generate_snapshots("NOPE")
-    assert generate_snapshots("NOPE", start_price=100.0)
+        generate_snapshots("NOPE", frequency="weekly")
+    assert generate_snapshots("NOPE", start_price=100.0, frequency="weekly")
 
 
 def test_snapshots_are_deterministic_and_complete():
-    first = generate_snapshots("SPY", seed=7)
-    second = generate_snapshots("SPY", seed=7)
+    first = generate_snapshots("SPY", seed=7, frequency="weekly")
+    second = generate_snapshots("SPY", seed=7, frequency="weekly")
     assert len(first) == len(second) == 104
+    # Daily is the default and covers every weekday of the two years.
+    assert len(generate_snapshots("SPY", seed=7)) == 520
     assert [s.quotes[0].ask for s in first] == [s.quotes[0].ask for s in second]
     assert all(s.data_quality.value == "COMPLETE" for s in first)
     assert all(s.regime.as_of == s.as_of for s in first)
@@ -87,11 +90,14 @@ def test_snapshots_are_deterministic_and_complete():
     # Weekly Fridays across two full years.
     assert len(fridays()) == 104
     # A different seed must produce a different path.
-    assert first[-1].quotes[0].underlying_price != generate_snapshots("SPY", seed=8)[-1].quotes[0].underlying_price
+    assert (
+        first[-1].quotes[0].underlying_price
+        != generate_snapshots("SPY", seed=8, frequency="weekly")[-1].quotes[0].underlying_price
+    )
 
 
 def test_snapshot_roundtrip_feeds_the_loader(tmp_path):
-    snapshots = generate_snapshots("IWM", seed=3)
+    snapshots = generate_snapshots("IWM", seed=3, frequency="weekly")
     path = save_snapshots(snapshots, tmp_path / "IWM.json")
     loaded = load_snapshots(path)
     assert len(loaded) == len(snapshots)
@@ -122,3 +128,195 @@ def test_benchmark_reports_cover_all_variants(tmp_path):
 def test_benchmark_exit_policy_is_book_derived():
     assert EXIT_KWARGS["exit_policy"] == "hold_until_exit"
     assert set(STRATEGY_NAMES) >= {"weekly14", "setforget100", "royalbullput"}
+
+
+# ---------------------------------------------------------------------------
+# Statistics (src/app/backtest/stats.py)
+# ---------------------------------------------------------------------------
+
+from app.backtest.stats import (  # noqa: E402
+    annualized_sharpe,
+    bootstrap_mean_ci,
+    deflated_sharpe_ratio,
+    expected_max_sharpe,
+    kurtosis,
+    percentile,
+    probability_of_backtest_overfitting,
+    sharpe_ratio,
+    skewness,
+    summarize_distribution,
+)
+
+
+def test_normal_quantiles_are_accurate():
+    from app.backtest import stats
+
+    assert stats._norm_ppf(0.975) == pytest.approx(1.959964, abs=1e-5)
+    assert stats._norm_ppf(0.025) == pytest.approx(-1.959964, abs=1e-5)
+    assert stats._norm_ppf(0.5) == pytest.approx(0.0, abs=1e-9)
+    with pytest.raises(ValueError):
+        stats._norm_ppf(1.5)
+
+
+def test_percentile_and_distribution_summary():
+    assert percentile([1, 2, 3, 4], 0.5) == pytest.approx(2.5)
+    assert percentile([1, 2, 3, 4], 0.0) == 1
+    assert percentile([5], 0.9) == 5
+    summary = summarize_distribution([-10, 0, 10, 20])
+    assert summary["runs"] == 4
+    assert summary["median"] == pytest.approx(5.0)
+    assert summary["share_positive_count"] == 2
+    assert summary["share_positive"] == pytest.approx(0.5)
+    assert summarize_distribution([]) == {"runs": 0}
+
+
+def test_sharpe_handles_flat_and_noisy_curves():
+    assert sharpe_ratio([0.01] * 10, 252) == 0.0  # no dispersion
+    assert sharpe_ratio([0.01], 252) == 0.0  # too short
+    noisy = [100.0, 101.0, 99.5, 102.0, 98.0, 103.0]
+    assert annualized_sharpe(noisy, 252) != 0.0
+
+
+def test_bootstrap_ci_is_deterministic_and_brackets_the_mean():
+    values = list(range(1, 21))
+    low, high = bootstrap_mean_ci(values, seed=7)
+    assert (low, high) == bootstrap_mean_ci(values, seed=7)
+    assert low < 10.5 < high
+    with pytest.raises(ValueError):
+        bootstrap_mean_ci([])
+
+
+def test_skew_and_kurtosis_of_a_normal_sample():
+    import random
+
+    rng = random.Random(0)
+    sample = [rng.gauss(0.0, 1.0) for _ in range(20000)]
+    assert abs(skewness(sample)) < 0.1
+    assert kurtosis(sample) == pytest.approx(3.0, abs=0.15)
+
+
+def test_expected_max_sharpe_grows_with_trials():
+    assert expected_max_sharpe(0.01, 1) == 0.0
+    few = expected_max_sharpe(0.01, 5)
+    many = expected_max_sharpe(0.01, 500)
+    assert 0 < few < many
+
+
+def test_deflated_sharpe_punishes_multiple_testing():
+    import random
+
+    rng = random.Random(3)
+    returns = [rng.gauss(0.002, 0.01) for _ in range(400)]
+    strong = deflated_sharpe_ratio(0.20, [0.01, 0.02, 0.03], returns)
+    weak = deflated_sharpe_ratio(0.03, [0.02, 0.04, 0.01, 0.06, 0.05, 0.03, 0.02], returns)
+    assert strong["deflated_sharpe"] > 0.95
+    assert weak["deflated_sharpe"] < strong["deflated_sharpe"]
+    assert strong["trials"] == 3
+
+
+def test_pbo_is_zero_for_a_dominant_strategy_and_neutral_for_noise():
+    # Strategy 0 beats strategy 1 in every block -> the in-sample winner also
+    # wins out of sample, so no overfitting signal.
+    dominant = [[0.01, -0.01] for _ in range(48)]
+    assert probability_of_backtest_overfitting(dominant, n_splits=8)["pbo"] == 0.0
+
+    # Alternating blocks: whoever wins in-sample loses out of sample.
+    alternating = [
+        [0.02 if (index // 6) % 2 == 0 else -0.02, -0.02 if (index // 6) % 2 == 0 else 0.02]
+        for index in range(48)
+    ]
+    assert probability_of_backtest_overfitting(alternating, n_splits=8)["pbo"] > 0.9
+
+
+def test_pbo_validates_its_inputs():
+    with pytest.raises(ValueError):
+        probability_of_backtest_overfitting([[0.01]])
+    with pytest.raises(ValueError):
+        probability_of_backtest_overfitting([[0.01, 0.02]], n_splits=8)
+    with pytest.raises(ValueError):
+        probability_of_backtest_overfitting([[0.01, 0.02]] * 20, n_splits=7)
+
+
+# ---------------------------------------------------------------------------
+# Daily data and robustness layers
+# ---------------------------------------------------------------------------
+
+
+def test_daily_and_weekly_snapshots_share_market_characteristics():
+    daily = generate_snapshots("SPY", seed=5, frequency="daily")
+    weekly = generate_snapshots("SPY", seed=5, frequency="weekly")
+    assert len(daily) > len(weekly) * 4  # ~520 weekdays vs 104 Fridays
+    assert all(snapshot.as_of.weekday() < 5 for snapshot in daily)
+    assert all(snapshot.as_of.weekday() == 4 for snapshot in weekly)
+    # Annualised characteristics must match, otherwise the frequencies would
+    # not be comparable.
+    def annualized_vol(snapshots):
+        closes = [float(snapshot.quotes[0].underlying_price) for snapshot in snapshots]
+        returns = [closes[i] / closes[i - 1] - 1 for i in range(1, len(closes))]
+        sample = returns[: 252 if len(snapshots) > 200 else len(returns)]
+        mean = sum(sample) / len(sample)
+        var = sum((r - mean) ** 2 for r in sample) / (len(sample) - 1)
+        return (var * (252 if len(snapshots) > 200 else 52)) ** 0.5
+
+    assert 0.07 < annualized_vol(daily) < 0.30
+    assert 0.07 < annualized_vol(weekly) < 0.30
+
+
+def test_expirations_are_friday_anchored_and_persist_across_days():
+    from app.backtest.benchmark import expirations_for
+
+    friday = date(2025, 1, 3)
+    for day in friday, date(2025, 1, 6), date(2025, 1, 8):
+        expiries = expirations_for(day)
+        assert all(expiry.weekday() == 4 for expiry in expiries)
+        assert expiries == sorted(expiries)
+        assert len(expiries) >= 5
+    # A contract entered on Friday must still exist on the following Monday.
+    monday = date(2025, 1, 6)
+    assert set(expirations_for(friday)) & set(expirations_for(monday))
+
+
+def test_walk_forward_windows_are_consecutive_and_cover_the_period():
+    from app.backtest.benchmark import walk_forward_windows
+
+    snapshots = generate_snapshots("IWM", seed=2, frequency="weekly")
+    windows = walk_forward_windows(snapshots, train_months=6, test_months=3)
+    assert len(windows) >= 3
+    for (start, stop), (next_start, _) in zip(windows, windows[1:], strict=False):
+        assert start < stop
+        assert next_start == stop  # no gaps, no overlap
+    assert windows[0][0] > snapshots[0].as_of.date()
+
+
+def test_benchmark_includes_robustness_layers(tmp_path):
+    report = run_benchmark(
+        markets={"SPY": 500.0},
+        strategies=("weekly14", "setforget100"),
+        seeds=2,
+        frequency="weekly",
+        walk_forward=True,
+        include_random_baseline=True,
+    )
+    # Guard passed and is reported.
+    assert report["guard"]["errors"] == []
+    # Benchmarks exist for the market, including a random-entry baseline.
+    assert report["benchmarks"]["SPY"]["random_entry"]["total_trades"] >= 0
+    assert len(report["benchmarks"]["SPY"]["worlds"]) == 2
+    # Monte Carlo: one entry per strategy with one run per world.
+    for name in ("weekly14", "setforget100"):
+        entry = report["monte_carlo"][name]
+        assert entry["runs"] == 2
+        assert 0.0 <= entry["net_pnl"]["share_positive"] <= 1.0
+        assert entry["net_pnl"]["p05"] <= entry["net_pnl"]["p95"]
+    # Walk-forward produced windows with per-window numbers.
+    windows = report["walk_forward"]["SPY"]["weekly14"]["windows"]
+    assert windows and all("net_pnl" in row for row in windows)
+    # Statistics are attached and the deflated Sharpe knows all trials.
+    stats = report["results"][0]["stats"]
+    assert stats["trades"] == report["results"][0]["baseline"]["total_trades"]
+    assert stats["deflated_sharpe"] is None or 0.0 <= stats["deflated_sharpe"] <= 1.0
+    # PBO is computed over the period-aligned strategy matrix.
+    assert "overall" in report["pbo"]
+    paths = write_reports(report, tmp_path)
+    text = paths["markdown"].read_text(encoding="utf-8")
+    assert "Monte-Carlo" in text and "Walk-Forward" in text and "Deflated Sharpe" in text
