@@ -29,7 +29,7 @@ tui = ["textual>=0.86,<9"]
 # Printable PDF report (Backtest). Optional: without it the run writes MD/JSON/CSV/SVG.
 pdf = ["reportlab>=4,<5"]
 # Yahoo Finance fallback (last rotation step). Optional: without it the source is skipped.
-yahoo = ["yfinance>=0.2.50,<1"]
+yahoo = ["yfinance>=0.2.50,<2"]
 
 [project.scripts]
 optinshandel = "app.cli:main"
