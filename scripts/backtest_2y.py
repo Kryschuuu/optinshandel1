@@ -26,6 +26,7 @@ import argparse
 from decimal import Decimal
 from pathlib import Path
 
+from app.backtest import archive
 from app.backtest.benchmark import (
     DEFAULT_FEE_PER_LEG,
     DEFAULT_INITIAL_EQUITY,
@@ -37,6 +38,7 @@ from app.backtest.benchmark import (
     run_benchmark,
     write_reports,
 )
+from app.backtest.pdf_report import PDF_HINT, PdfUnavailable, write_pdf
 from app.risk_gate import RiskGate
 from app.risk_gate.config import RiskConfig
 from app.strategies.factory import STRATEGY_NAMES
@@ -101,8 +103,19 @@ def main() -> int:
     parser.add_argument("--slippage-bps", default=str(DEFAULT_SLIPPAGE_BPS))
     parser.add_argument("--shock-pct", default=str(DEFAULT_SHOCK_PCT))
     parser.add_argument(
-        "--output-dir", default="var/backtests/backtest_2y",
-        help="Zielverzeichnis für die Berichte",
+        "--output-dir", default=archive.DEFAULT_ARCHIVE_DIR,
+        help=(
+            "Basisverzeichnis des Archivs; jeder Lauf bekommt ein eigenes "
+            f"Unterverzeichnis unter runs/ (Standard {archive.DEFAULT_ARCHIVE_DIR})"
+        ),
+    )
+    parser.add_argument(
+        "--label", default=None,
+        help="Kurzname für diesen Lauf (erscheint im Verzeichnisnamen und Bericht)",
+    )
+    parser.add_argument(
+        "--no-pdf", dest="pdf", action="store_false",
+        help="PDF-Bericht überspringen (braucht reportlab)",
     )
     parser.add_argument(
         "--save-data", action="store_true",
@@ -149,7 +162,31 @@ def main() -> int:
         save_data=args.save_data,
         risk_gate=build_risk_gate(args.risk_profile),
     )
-    paths = write_reports(report, Path(args.output_dir))
+    base = Path(args.output_dir)
+    run_id = archive.run_identity(report, label=args.label)
+    run_dir = archive.create_run_dir(base, run_id)
+    report["run"] = {"id": run_dir.name, "label": args.label, "dir": str(run_dir)}
+    paths = write_reports(report, run_dir)
+
+    pdf_path: Path | None = None
+    if args.pdf:
+        try:
+            pdf_path = write_pdf(
+                report,
+                run_dir / "summary.pdf",
+                files={
+                    "markdown": paths["markdown"],
+                    "json": paths["json"],
+                    "csv": paths["trades_csv"],
+                },
+                docs_dir=Path(__file__).resolve().parents[1] / "docs",
+            )
+            paths["pdf"] = pdf_path
+        except PdfUnavailable as exc:
+            print(f"Hinweis: {exc}")
+    index_paths = archive.write_index(
+        base, docs_dir=Path(__file__).resolve().parents[1] / "docs"
+    )
 
     total_trades = sum(r["baseline"]["total_trades"] for r in report["results"])
     pbo = report.get("pbo", {}).get("overall", {}).get("pbo")
@@ -161,10 +198,16 @@ def main() -> int:
         )
     if pbo is not None:
         print(f"Overfitting-Risiko (PBO): {pbo * 100:.1f} %")
+    print(f"Lauf:               {run_dir.name}")
     print(f"Bericht (Markdown): {paths['markdown']}")
+    if pdf_path is not None:
+        print(f"Bericht (PDF):      {pdf_path}")
+    else:
+        print(f"Bericht (PDF):      übersprungen — {PDF_HINT}")
     print(f"Bericht (JSON):     {paths['json']}")
     print(f"Trades (CSV):       {paths['trades_csv']}")
-    print(f"Equity-Kurven:      {len(paths['equity_svgs'])} SVG-Dateien in {args.output_dir}")
+    print(f"Equity-Kurven:      {len(paths['equity_svgs'])} SVG-Dateien in {run_dir}")
+    print(f"Übersicht aller Läufe: {index_paths['markdown']}")
     if report["data"].get("data_source") == "imported":
         print(
             f"Hinweis: importierte Kurse aus {args.data_dir} — Spanne und Open Interest "

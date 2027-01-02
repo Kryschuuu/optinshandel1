@@ -115,10 +115,61 @@ def test_credentials_are_masked_and_read_from_alpaca_env_names():
     assert "***" in repr(credentials)
 
 
+def test_credentials_come_from_dotenv_paper_keys(tmp_path):
+    """``ALPACA_PAPER_API_KEY`` in ``.env`` must work without a shell export."""
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "# Kommentar\n"
+        "ALPACA_PAPER_API_KEY=PKPAPER123\n"
+        'ALPACA_PAPER_API_SECRET="paper-secret"\n',
+        encoding="utf-8",
+    )
+    credentials = AlpacaCredentials.resolve(environ={}, dotenv_files=[env_file])
+    assert credentials.key_id == "PKPAPER123"
+    assert credentials.secret_key == "paper-secret"
+    assert credentials.source == "ALPACA_PAPER_API_KEY"
+    assert "PKPAPER123" not in credentials.describe()
+
+
+def test_shell_environment_overrides_dotenv(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("ALPACA_PAPER_API_KEY=FROMFILE\nALPACA_PAPER_API_SECRET=SF\n",
+                        encoding="utf-8")
+    credentials = AlpacaCredentials.resolve(
+        environ={"ALPACA_PAPER_API_KEY": "FROMSHELL", "ALPACA_PAPER_API_SECRET": "SS"},
+        dotenv_files=[env_file],
+    )
+    assert credentials.key_id == "FROMSHELL"
+
+
+def test_apca_names_win_over_paper_names():
+    credentials = AlpacaCredentials.resolve(
+        environ={
+            "APCA_API_KEY_ID": "APCA-KEY",
+            "APCA_API_SECRET_KEY": "APCA-SECRET",
+            "ALPACA_PAPER_API_KEY": "PAPER-KEY",
+            "ALPACA_PAPER_API_SECRET": "PAPER-SECRET",
+        },
+        dotenv_files=[],
+    )
+    assert credentials.key_id == "APCA-KEY"
+    assert credentials.source == "APCA_API_KEY_ID"
+
+
+def test_half_a_credential_pair_names_the_missing_variable():
+    with pytest.raises(AlpacaHistoryError) as excinfo:
+        AlpacaCredentials.resolve(environ={"ALPACA_PAPER_API_KEY": "PKONLY"}, dotenv_files=[])
+    assert excinfo.value.reason == "missing_credentials"
+    assert "SECRET" in str(excinfo.value)
+    assert "PKONLY" not in str(excinfo.value)
+
+
 def test_missing_credentials_raise_a_clear_reason():
     with pytest.raises(AlpacaHistoryError) as excinfo:
-        AlpacaCredentials.from_env({})
+        AlpacaCredentials.resolve(environ={}, dotenv_files=[])
     assert excinfo.value.reason == "missing_credentials"
+    # The message must name the variables a user can set, not secret values.
+    assert "ALPACA_PAPER_API_KEY" in str(excinfo.value)
 
 
 def test_only_alpaca_hosts_are_accepted():

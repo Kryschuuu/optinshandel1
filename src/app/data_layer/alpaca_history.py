@@ -98,17 +98,100 @@ class AlpacaHistoryError(RuntimeError):
         super().__init__(message)
 
 
+#: Accepted variable names for the API key, in priority order. Alpaca's own names
+#: win; the repo also stores paper keys as ``ALPACA_PAPER_API_KEY`` in ``.env``.
+KEY_ENV_NAMES = (
+    "APCA_API_KEY_ID",
+    "ALPACA_PAPER_API_KEY",
+    "OPTINSHANDEL_ALPACA_PAPER_API_KEY",
+    "OPTINSHANDEL_ALPACA_DATA_KEY",
+    "ALPACA_API_KEY_ID",
+)
+SECRET_ENV_NAMES = (
+    "APCA_API_SECRET_KEY",
+    "ALPACA_PAPER_API_SECRET",
+    "OPTINSHANDEL_ALPACA_PAPER_API_SECRET",
+    "OPTINSHANDEL_ALPACA_DATA_SECRET",
+    "ALPACA_API_SECRET_KEY",
+)
+
+
+def _parse_env_file(path: Path) -> dict[str, str]:
+    """Minimal ``.env`` reader used when python-dotenv is unavailable."""
+    values: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return values
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :]
+        name, _, value = line.partition("=")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].rstrip()
+        values[name.strip()] = value
+    return values
+
+
+def load_env_layers(
+    *,
+    environ: Mapping[str, str] | None = None,
+    dotenv_files: Sequence[str | Path] | None = None,
+) -> dict[str, str]:
+    """Merge ``.env`` files with the process environment (environment wins).
+
+    ``.env`` is read because the paper keys of this repository live there and a
+    shell export is not required. Later files override earlier ones, exactly like
+    :class:`app.config.Settings`, and the real environment overrides all files.
+    """
+    import os
+
+    from app.config import env_file_candidates
+
+    merged: dict[str, str] = {}
+    for candidate in dotenv_files if dotenv_files is not None else env_file_candidates():
+        path = Path(candidate)
+        if not path.is_file():
+            continue
+        try:
+            from dotenv import dotenv_values
+
+            values = {str(key): str(value) for key, value in dotenv_values(path).items()
+                      if value is not None}
+        except ImportError:  # pragma: no cover - python-dotenv ships with pydantic-settings
+            values = _parse_env_file(path)
+        merged.update(values)
+    merged.update(dict(os.environ if environ is None else environ))
+    return {key: value for key, value in merged.items() if value}
+
+
 @dataclass(frozen=True)
 class AlpacaCredentials:
     """API key pair. ``repr``/``str`` are masked so logs cannot leak them."""
 
     key_id: str
     secret_key: str
+    #: Name of the variable the pair came from; never the value itself.
+    source: str = "explicit"
 
     def __repr__(self) -> str:  # pragma: no cover - defensive, asserted in tests
         return f"AlpacaCredentials(key_id={'***' if self.key_id else ''}, secret_key=***)"
 
     __str__ = __repr__
+
+    def describe(self) -> str:
+        """Human-readable origin of the keys, safe for logs."""
+        if self.source == "explicit":
+            return "Argumente (--api-key/--api-secret)"
+        if self.source == "environment":
+            return "Umgebung (.env / Shell)"
+        return f"{self.source} (.env / Shell)"
 
     def headers(self) -> dict[str, str]:
         return {
@@ -118,27 +201,57 @@ class AlpacaCredentials:
         }
 
     @classmethod
-    def from_env(cls, environ: Mapping[str, str] | None = None) -> AlpacaCredentials:
-        """Read ``APCA_API_KEY_ID``/``APCA_API_SECRET_KEY`` (Alpaca's names)."""
-        import os
+    def resolve(
+        cls,
+        *,
+        key_id: str | None = None,
+        secret_key: str | None = None,
+        environ: Mapping[str, str] | None = None,
+        dotenv_files: Sequence[str | Path] | None = None,
+    ) -> AlpacaCredentials:
+        """Resolve the key pair from arguments, the environment or ``.env``.
 
-        env = environ if environ is not None else os.environ
-        key = env.get("APCA_API_KEY_ID") or env.get("OPTINSHANDEL_ALPACA_DATA_KEY") or ""
-        secret = (
-            env.get("APCA_API_SECRET_KEY") or env.get("OPTINSHANDEL_ALPACA_DATA_SECRET") or ""
-        )
-        if not key or not secret:
+        Order: explicit arguments, then ``APCA_API_KEY_ID``/``APCA_API_SECRET_KEY``
+        (Alpaca's native names), then ``ALPACA_PAPER_API_KEY``/
+        ``ALPACA_PAPER_API_SECRET`` as used in this repo's ``.env``.
+        """
+        if key_id and secret_key:
+            return cls(key_id=key_id, secret_key=secret_key, source="explicit")
+
+        env = load_env_layers(environ=environ, dotenv_files=dotenv_files)
+        found_key = next((name for name in KEY_ENV_NAMES if env.get(name)), None)
+        found_secret = next((name for name in SECRET_ENV_NAMES if env.get(name)), None)
+        if found_key and found_secret:
+            return cls(
+                key_id=env[found_key],
+                secret_key=env[found_secret],
+                source=found_key,
+            )
+        if found_key or found_secret:
+            missing = "APCA_API_SECRET_KEY/ALPACA_PAPER_API_SECRET" if found_key else (
+                "APCA_API_KEY_ID/ALPACA_PAPER_API_KEY"
+            )
             raise AlpacaHistoryError(
-                "Alpaca credentials missing: set APCA_API_KEY_ID and APCA_API_SECRET_KEY",
+                f"Alpaca credentials incomplete: {missing} is missing",
                 reason="missing_credentials",
             )
-        return cls(key_id=key, secret_key=secret)
+        accepted = ", ".join(KEY_ENV_NAMES[:3])
+        raise AlpacaHistoryError(
+            "Alpaca credentials missing: set APCA_API_KEY_ID and APCA_API_SECRET_KEY "
+            f"or ALPACA_PAPER_API_KEY and ALPACA_PAPER_API_SECRET (in .env or the shell). "
+            f"Accepted key names: {accepted}",
+            reason="missing_credentials",
+        )
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> AlpacaCredentials:
+        """Backwards-compatible alias for :meth:`resolve` (environment only)."""
+        return cls.resolve(environ=environ)
 
     @classmethod
     def create(cls, key_id: str | None, secret_key: str | None) -> AlpacaCredentials:
-        if key_id and secret_key:
-            return cls(key_id=key_id, secret_key=secret_key)
-        return cls.from_env()
+        """Explicit arguments first, otherwise ``.env``/environment."""
+        return cls.resolve(key_id=key_id, secret_key=secret_key)
 
 
 def _validate_base(url: str) -> str:

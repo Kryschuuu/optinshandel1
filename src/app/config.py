@@ -27,6 +27,11 @@ def _env_files() -> tuple[str, ...]:
     return tuple(unique)
 
 
+def env_file_candidates() -> tuple[str, ...]:
+    """``.env`` files read by :class:`Settings`: repo root first, cwd overrides."""
+    return _env_files()
+
+
 class Settings(BaseSettings):
     """Flat settings make .env and container configuration easy to audit."""
 

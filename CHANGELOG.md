@@ -2,6 +2,22 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.14] - 2027-01-02
+
+### Added
+
+- **Berichts-Archiv**: Jeder Backtest schreibt in ein eigenes Verzeichnis `var/backtests/runs/<Zeitstempel>_<Auflösung>_<Märkte>_<Strategien>_seeds<N>[_<Label>]/` und überschreibt nichts mehr. Namenskollisionen bekommen ein Suffix, `--label` setzt eine eigene Bezeichnung.
+- `var/backtests/index.md` und `index.json`: Übersicht aller Läufe (Datum, Kennung, Datenherkunft, Märkte, Trades, Netto-PnL, PBO, Links auf Bericht/PDF), neueste zuerst, nach jedem Lauf automatisch aktualisiert.
+- **Kurzfassung** am Anfang jedes Berichts: Prosa statt Tabelle — Umfang des Laufs, Ergebnis (Trades, Netto, beste/schwächste Strategie), Belastbarkeit (PBO, Deflated Sharpe) und Herkunft der Daten. Bei null Trades erklärt sie stattdessen, dass das Gate oder das Zeitfenster die Ursache ist.
+- **PDF-Bericht** (`src/app/backtest/pdf_report.py`, optionales Extra `.[pdf]`): Deckblatt, klickbares Inhaltsverzeichnis, Tabellen, Balkendiagramm Netto-PnL je Strategie, Equity-Kurve des besten Laufs und `file://`-Links auf alle Dateien des Laufs. Ohne `reportlab` läuft alles weiter, das PDF wird mit Installationshinweis übersprungen.
+- Credentials: Der Alpaca-Import liest jetzt auch die **`.env`** und akzeptiert `ALPACA_PAPER_API_KEY`/`ALPACA_PAPER_API_SECRET` (Repo-Konvention) sowie die `OPTINSHANDEL_`-Varianten; `APCA_*` bleibt die erste Wahl, die Shell hat Vorrang vor der Datei. Das Skript nennt beim Start den Variablennamen, nie den Wert.
+- Neue Skript-Optionen `--label` und `--no-pdf`; `--output-dir` ist jetzt das Basisverzeichnis des Archivs (Standard `var/backtests`).
+
+### Changed
+
+- `docs/BACKTEST_2Y.md` beschreibt Archiv, Namensschema, Kurzfassung und PDF; `docs/ALPACA_IMPORT.md` die Reihenfolge der akzeptierten Variablennamen.
+- `write_reports` schreibt weiterhin nur MD/JSON/CSV/SVG in ein Zielverzeichnis; das Archiv und das PDF liegen darüber und bleiben einzeln testbar.
+
 ## [0.1.0-alpha.13] - 2027-01-02
 
 ### Added
