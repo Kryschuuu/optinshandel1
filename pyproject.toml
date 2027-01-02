@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "optinshandel1"
-version = "0.1.0-alpha.13"
+version = "0.1.0-alpha.14"
 description = "Deterministic options research, risk-gated shadow execution and backtesting alpha"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -26,6 +26,8 @@ dev = [
 ]
 test = ["pytest>=8,<9", "httpx>=0.27,<1"]
 tui = ["textual>=0.86,<9"]
+# Printable PDF report (Backtest). Optional: without it the run writes MD/JSON/CSV/SVG.
+pdf = ["reportlab>=4,<5"]
 # Yahoo Finance fallback (last rotation step). Optional: without it the source is skipped.
 yahoo = ["yfinance>=0.2.50,<1"]
 

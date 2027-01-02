@@ -13,8 +13,10 @@ Annahmen und der Abdeckung. Dieses Verzeichnis liest der Backtest direkt:
 
 Voraussetzungen:
 * Alpaca-Konto mit Market-Data-Zugang (der kostenlose Basic-Plan genügt).
-* Schlüssel in ``APCA_API_KEY_ID`` und ``APCA_API_SECRET_KEY`` (oder
-  ``--api-key``/``--api-secret``). Schlüssel werden nie geloggt.
+* Schlüssel als ``APCA_API_KEY_ID``/``APCA_API_SECRET_KEY`` **oder** als
+  ``ALPACA_PAPER_API_KEY``/``ALPACA_PAPER_API_SECRET`` — in der ``.env``
+  (Repo-Wurzel) oder in der Shell, oder über ``--api-key``/``--api-secret``.
+  Schlüssel werden nie geloggt.
 
 Wichtig: Bid/Ask und Open Interest sind **modelliert** bzw. nicht
 punktgenau — Details im Manifest und in ``docs/BACKTEST_2Y.md``.
@@ -83,11 +85,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        credentials = AlpacaCredentials.create(args.api_key, args.api_secret)
+        credentials = AlpacaCredentials.resolve(
+            key_id=args.api_key, secret_key=args.api_secret
+        )
     except AlpacaHistoryError as exc:
         print(f"Fehler: {exc}", file=sys.stderr)
-        print("Hinweis: export APCA_API_KEY_ID=... APCA_API_SECRET_KEY=...", file=sys.stderr)
+        print(
+            "Hinweis: trage APCA_API_KEY_ID/APCA_API_SECRET_KEY oder "
+            "ALPACA_PAPER_API_KEY/ALPACA_PAPER_API_SECRET in .env (Repo-Wurzel) "
+            "ein — oder exportiere sie in der Shell.",
+            file=sys.stderr,
+        )
         return 2
+    print(f"Authentifizierung: {credentials.describe()}")
 
     client = AlpacaHistoryClient(credentials, calls_per_minute=args.calls_per_minute)
     print(f"Alpaca-Import: {', '.join(args.symbols)} | {args.start} bis {args.end} "

@@ -13,6 +13,7 @@ import pytest
 
 from app.backtest.benchmark import (
     EXIT_KWARGS,
+    _summary_markdown,
     fridays,
     generate_snapshots,
     run_benchmark,
@@ -344,3 +345,53 @@ def test_run_split_can_report_a_partial_dataset():
             train_end=datetime(2025, 12, 31, tzinfo=UTC),
             test_start=datetime(2026, 1, 1, tzinfo=UTC),
         )
+
+
+def _quick_report(**kwargs) -> dict:
+    defaults = dict(
+        markets={"SPY": 42},
+        strategies=("weekly14", "setforget100"),
+        seeds=1,
+        frequency="weekly",
+        walk_forward=False,
+        include_random_baseline=False,
+    )
+    defaults.update(kwargs)
+    return run_benchmark(**defaults)
+
+
+def test_report_starts_with_an_abstract():
+    report = _quick_report()
+    markdown = _summary_markdown(report)
+    assert "## Kurzfassung" in markdown
+    # The abstract must come before every detail section.
+    assert markdown.index("## Kurzfassung") < markdown.index("## Überblick")
+    abstract = markdown.split("## Kurzfassung", 1)[1].split("## Überblick", 1)[0]
+    assert "Strategien" in abstract
+    assert "Trades" in abstract
+    assert "synthetische" in abstract
+    assert "zwei unabhängige" not in abstract  # 1 world is singular
+
+
+def test_abstract_handles_zero_trades():
+    report = _quick_report(initial_equity=Decimal("1000"))
+    abstract = _summary_markdown(report).split("## Kurzfassung", 1)[1].split("## Überblick", 1)[0]
+    assert "kein einziger Trade" in abstract
+    assert "Skip- und Block-Gründe" in abstract or "Prüfung" in abstract
+
+
+def test_archived_run_keeps_its_identity_in_the_report(tmp_path):
+    from app.backtest import archive
+
+    report = _quick_report()
+    run_id = archive.run_identity(report, label="unit test")
+    directory = archive.create_run_dir(tmp_path, run_id)
+    report["run"] = {"id": directory.name, "label": "unit test", "dir": str(directory)}
+    paths = write_reports(report, directory)
+    archive.write_index(tmp_path)
+
+    markdown = paths["markdown"].read_text(encoding="utf-8")
+    assert f"**Lauf:** `{directory.name}`" in markdown
+    assert "**Bezeichnung:** unit test" in markdown
+    assert (tmp_path / "index.md").is_file()
+    assert directory.parent.name == "runs"

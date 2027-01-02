@@ -1183,6 +1183,149 @@ def _stats_table(results: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _pending_shape(pbo: float | None) -> str:
+    if pbo is None:
+        return "ohne PBO (zu wenige Strategien)"
+    if pbo <= 0.20:
+        return "robust"
+    if pbo <= 0.40:
+        return "grenzwertig"
+    return "nicht von Zufall zu unterscheiden"
+
+
+def summary_abstract(report: dict[str, Any]) -> list[str]:
+    """Short prose summary placed at the very top of the report.
+
+    Answers in four sentences: what was tested, what came out, how reliable the
+    ranking is and how much of it is synthetic.  Deliberately no table: it has to
+    be readable as a paragraph, including in the PDF.
+    """
+    data = report.get("data") or {}
+    params = report.get("parameters") or {}
+    results = report.get("results") or []
+    strategies = list(dict.fromkeys(entry.get("strategy") for entry in results))
+    markets = list(data.get("markets") or [])
+    seeds = data.get("seeds")
+    trades = sum(entry.get("baseline", {}).get("total_trades", 0) for entry in results)
+    total_net = sum(float(entry.get("baseline", {}).get("net_pnl", 0) or 0) for entry in results)
+    imported = data.get("data_source") == "imported"
+
+    per_strategy: dict[str, float] = {}
+    for entry in results:
+        name = str(entry.get("strategy"))
+        per_strategy[name] = per_strategy.get(name, 0.0) + float(
+            entry.get("baseline", {}).get("net_pnl", 0) or 0
+        )
+    ranked = sorted(per_strategy.items(), key=lambda item: item[1], reverse=True)
+    positive = [name for name, value in per_strategy.items() if value > 0]
+    pbo = ((report.get("pbo") or {}).get("overall") or {}).get("pbo")
+    sharpes = [
+        float(entry["stats"]["deflated_sharpe"])
+        for entry in results
+        if isinstance(entry.get("stats"), dict) and entry["stats"].get("deflated_sharpe") is not None
+    ]
+    best_sharpe = max(sharpes) if sharpes else None
+    period = [
+        (entry.get("period") or {}).get("start", "")[:10]
+        for entry in results
+        if entry.get("period")
+    ]
+    period_end = [
+        (entry.get("period") or {}).get("end", "")[:10]
+        for entry in results
+        if entry.get("period")
+    ]
+
+    period_text = (
+        f"{min(period)} bis {max(period_end)}" if period and period_end else "unbekannt"
+    )
+    scope = (
+        f"{len(strategies)} {'Strategie' if len(strategies) == 1 else 'Strategien'} auf "
+        f"{len(markets)} {'Markt' if len(markets) == 1 else 'Märkten'} "
+        f"({', '.join(markets) or '—'}) über {period_text}, Auflösung "
+        f"{data.get('frequency', 'unbekannt')}"
+    )
+    if seeds:
+        scope += (
+            f", {seeds} unabhängige "
+            f"{'Marktwelt' if seeds == 1 else 'Marktwelten'}"
+        )
+
+    if imported:
+        origin = (
+            "Grundlage sind **importierte Tagesschlusskurse** "
+            f"aus `{data.get('data_dir')}`. Echt sind die Optionspreise, **nicht** "
+            "echt sind Spanne und Open Interest (modelliert bzw. nicht verfügbar); "
+            "die IV ist aus dem Close zurückgerechnet."
+        )
+    else:
+        origin = (
+            "Grundlage sind **synthetische** Optionsketten (Black-Scholes auf einem "
+            f"Zwei-Regime-Pfad, Seed {data.get('seed')}): Sie prüfen Verhalten und "
+            "relative Unterschiede, nicht die historische Rendite."
+        )
+
+    if trades == 0:
+        verdict = (
+            "Es kam **kein einziger Trade** zustande. Entweder blockte das Risk-Gate "
+            "alle Vorschläge (z. B. fehlendes Open Interest) oder das Zeitfenster ist "
+            "zu kurz. Das ist kein Ergebnis über die Strategie, sondern über die "
+            "Prüfung — die Gründe stehen unten unter „Skip- und Block-Gründe“."
+        )
+    else:
+        best_name, best_value = ranked[0]
+        worst_name, worst_value = ranked[-1] if len(ranked) > 1 else ranked[0]
+        verdict = (
+            f"Ergebnis: **{trades} {'Trade' if trades == 1 else 'Trades'}**, Summe Netto "
+            f"**{_fmt(str(round(total_net, 2)))}** bei "
+            f"{_fmt(str(round(float(params.get('initial_equity') or 0), 2)))} "
+            "Startkapital je Lauf. "
+            f"Beste Strategie: `{best_name}` ({_fmt(str(round(best_value, 2)))}), "
+            f"schwächste: `{worst_name}` ({_fmt(str(round(worst_value, 2)))}). "
+            f"{len(positive)} von {len(per_strategy)} "
+            f"{'Strategie ist' if len(per_strategy) == 1 else 'Strategien sind'} über "
+            "alle Märkte und Welten positiv."
+        )
+
+    if pbo is None:
+        reliability = (
+            "Ein Overfitting-Risiko (PBO) lässt sich hier nicht berechnen — dafür "
+            "braucht es mindestens zwei Strategien mit Trades."
+        )
+    else:
+        reliability = (
+            f"Das Overfitting-Risiko (PBO) liegt bei {_fmt_pbo_text(pbo)} — "
+            f"{_pending_shape(pbo)}."
+        )
+    if best_sharpe is not None:
+        reliability += (
+            " Bester Deflated Sharpe: "
+            f"{_fmt(str(round(best_sharpe, 3)))} (bereits um die Zahl der Versuche "
+            "korrigiert)."
+        )
+    reliability += (
+        " Ein Ranking über wenige Trades ist Rauschen; belastbar wird es erst mit "
+        "mehreren Marktwelten und mindestens einem Handelsjahr."
+    )
+
+    return [
+        "## Kurzfassung",
+        "",
+        f"Dieser Lauf prüft {scope}.",
+        "",
+        origin,
+        "",
+        verdict,
+        "",
+        reliability,
+        "",
+    ]
+
+
+def _fmt_pbo_text(pbo: float | None) -> str:
+    return "—" if pbo is None else f"**{_fmt(str(round(pbo * 100, 1)), 1)} %**"
+
+
 def _summary_markdown(report: dict[str, Any]) -> str:
     params = report["parameters"]
     data = report["data"]
@@ -1197,11 +1340,19 @@ def _summary_markdown(report: dict[str, Any]) -> str:
     pbo_overall = pbo.get("overall", {}).get("pbo")
     guard_errors = report.get("guard", {}).get("errors", [])
 
+    run = report.get("run") or {}
+    header = ["# 2-Jahres-Backtest — Bericht", ""]
+    if run.get("id"):
+        header.append(f"**Lauf:** `{run['id']}`")
+        if run.get("label"):
+            header.append(f"**Bezeichnung:** {run['label']}")
+        header.append("")
+    header.append(f"Erzeugt: {report['generated_at']}")
+    header.append("")
+
     lines = [
-        "# 2-Jahres-Backtest — Bericht",
-        "",
-        f"Erzeugt: {report['generated_at']}",
-        "",
+        *header,
+        *summary_abstract(report),
         _data_disclaimer(data),
         "",
         "## Überblick",

@@ -215,6 +215,55 @@ daher wird der Vorlauf nicht zum Training genutzt — gemessen wird Stabilität
 - **AntiOverfittingGuard** validiert die Spezifikation (chronologischer Split,
   Out-of-Sample-Flag, Grid-Größe) und meldet Verstöße im Bericht.
 
+## Archiv: jeder Lauf bleibt erhalten
+
+Jeder Backtest bekommt ein eigenes Verzeichnis unter `var/backtests/runs/`; nichts
+wird überschrieben. Der Verzeichnisname sagt selbst, worum es geht:
+
+```
+var/backtests/
+  index.md                                  # Übersicht aller Läufe
+  index.json                                # dieselbe Übersicht, maschinenlesbar
+  runs/
+    20270102T020355Z_daily_SPY-QQQ-IWM_weekly14-setforget100_seeds2_alpaca/
+      summary.md      # vollständiger Bericht, beginnt mit der Kurzfassung
+      summary.pdf     # druckbarer Bericht mit Inhaltsverzeichnis (extra "pdf")
+      summary.json    # Rohdaten
+      trades.csv      # jeder Trade einzeln
+      equity_*.svg    # Equity-Kurven
+```
+
+Aufbau des Namens: `Zeitstempel (UTC)_Auflösung_Märkte_Strategien_Seeds[_Bezeichnung]`.
+`--label alpaca` hängt eine eigene Bezeichnung an, damit zwei ähnliche Läufe
+unterscheidbar bleiben.
+
+```bash
+# eigener Name für den Lauf, PDF überspringen
+python scripts/backtest_2y.py --label "alpaca-import" --no-pdf
+
+# Übersicht neu aufbauen (passiert sonst automatisch nach jedem Lauf)
+python -c "from app.backtest import archive; print(archive.write_index('var/backtests'))"
+```
+
+`index.md` listet je Lauf Datum, Kennung, Datenherkunft, Märkte, Trades, Netto-PnL,
+PBO und die Links auf Bericht/PDF — neueste Läufe zuerst. Damit ist die Frage
+„welcher Lauf war der mit den importierten Kursen?" ohne Blättern beantwortet.
+
+### Kurzfassung und PDF
+
+Jeder Bericht beginnt mit einer **Kurzfassung** in Prosa: was getestet wurde
+(Strategien, Märkte, Zeitraum, Marktwelten), was herauskam (Trades, Netto-PnL,
+beste/schwächste Strategie), wie belastbar das Ranking ist (PBO, Deflated Sharpe)
+und woher die Daten stammen. Sie ist bewusst als Text formuliert — eine Tabelle
+beantwortet diese Fragen nicht.
+
+Das **PDF** (optional, `pip install -e '.[pdf]'`, Paket `reportlab`) enthält
+Deckblatt, klickbares Inhaltsverzeichnis, Kennzahlen-Tabellen, Balkendiagramm
+Netto-PnL je Strategie, Equity-Kurve des besten Laufs und Links auf alle
+Dateien des Laufs (`file://` auf `summary.md`, `summary.json`, `trades.csv`, dazu
+die Dokumentation). Ohne `reportlab` läuft alles weiter, nur das PDF fehlt und
+das Skript sagt, wie man es nachinstalliert.
+
 ## Berichte und Kennzahlen
 
 `var/backtests/backtest_2y/` enthält:

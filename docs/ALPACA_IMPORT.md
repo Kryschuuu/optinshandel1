@@ -42,10 +42,26 @@ Deshalb gibt es zwei Wege — beide sind im Bericht markiert:
 
 ## 2. Import starten
 
-Voraussetzungen: Alpaca-Konto mit Market-Data-Zugang, Schlüssel in
-`APCA_API_KEY_ID` und `APCA_API_SECRET_KEY` (die Namen, die auch das Alpaca-SDK
-nutzt). Schlüssel werden nie geloggt, nie in Fehlermeldungen und nie in die
-Ausgabedateien geschrieben — `repr()` maskiert sie.
+Voraussetzungen: Alpaca-Konto mit Market-Data-Zugang und ein Schlüsselpaar.
+Akzeptiert werden — in dieser Reihenfolge — 
+
+1. `--api-key` / `--api-secret`,
+2. `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` (die Namen des Alpaca-SDK),
+3. `ALPACA_PAPER_API_KEY` / `ALPACA_PAPER_API_SECRET` (die Namen, die dieses
+   Repository in `.env` nutzt),
+4. die `OPTINSHANDEL_`-Varianten davon.
+
+Gelesen wird sowohl die **`.env`** in der Repo-Wurzel (bzw. im aktuellen
+Verzeichnis, das gewinnt) als auch die Shell-Umgebung — die Shell hat Vorrang vor
+der Datei. Ein `export` ist also nicht nötig, die Keys aus der `.env` genügen.
+Das Skript nennt beim Start, welche Variable benutzt wurde (nie den Wert):
+
+```
+Authentifizierung: ALPACA_PAPER_API_KEY (.env / Shell)
+```
+
+Schlüssel werden nie geloggt, nie in Fehlermeldungen und nie in die Ausgabedateien
+geschrieben — `repr()` maskiert sie.
 
 ```bash
 export APCA_API_KEY_ID=...
