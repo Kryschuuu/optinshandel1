@@ -27,7 +27,7 @@ dev = [
 test = ["pytest>=9.0.3,<10", "httpx>=0.27,<1"]
 tui = ["textual>=0.86,<9"]
 # Printable PDF report (Backtest). Optional: without it the run writes MD/JSON/CSV/SVG.
-pdf = ["reportlab>=4,<5"]
+pdf = ["reportlab>=4,<6"]
 # Yahoo Finance fallback (last rotation step). Optional: without it the source is skipped.
 yahoo = ["yfinance>=0.2.50,<1"]
 
