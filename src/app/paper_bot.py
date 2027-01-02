@@ -18,7 +18,7 @@ from app.paper_session import PaperSession, PaperSessionEvent
 from app.schemas import MarketSnapshot
 from app.strategies.base import Strategy
 from app.strategies.factory import create_strategy
-from app.utils import utc_now
+from app.utils import utc_now, write_private_text
 
 
 def build_strategy(name: str, settings: Settings) -> Strategy:
@@ -150,7 +150,6 @@ class PaperBot:
         now = self.clock()
         self.log(f"{now:%Y-%m-%d %H:%M:%S} UTC [{source or '-'}] {message}")
         path = status_path(self.state_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "updated_at": now.isoformat(),
             "symbol": self.symbol,
@@ -158,7 +157,7 @@ class PaperBot:
             "message": message,
             "interval_seconds": self.settings.paper_interval_seconds,
         }
-        path.write_text(json.dumps(payload), encoding="utf-8")
+        write_private_text(path, json.dumps(payload))
 
     def run(self, *, once: bool = False, sleep: Callable[[float], None] = time.sleep) -> None:
         while True:

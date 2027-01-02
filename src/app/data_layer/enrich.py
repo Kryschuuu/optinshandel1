@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 
+from app.black_scholes import price_and_delta
 from app.data_layer.base import SourceUnavailableError
 from app.schemas import DataQuality, MarketSnapshot, OptionQuote, OptionRight
 
@@ -29,9 +30,8 @@ _IV_MIN, _IV_MAX = 0.01, 5.0
 def black_scholes_delta(
     *, spot: float, strike: float, years: float, iv: float, rate: float, right: OptionRight
 ) -> float:
-    d1 = (math.log(spot / strike) + (rate + iv * iv / 2) * years) / (iv * math.sqrt(years))
-    call = 0.5 * (1 + math.erf(d1 / math.sqrt(2)))
-    return call if right == OptionRight.CALL else call - 1
+    """Delta via the shared kernel; degenerate inputs yield the intrinsic delta."""
+    return price_and_delta(spot, strike, years, iv, rate, right)[1]
 
 
 def realized_volatility(closes: Sequence[float]) -> float | None:

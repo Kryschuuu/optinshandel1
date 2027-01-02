@@ -1,0 +1,47 @@
+"""CI: lint, offline tests and dependency audit on every push/PR.
+
+Keep it boring: the repo's own entry points (`ruff`, `pytest`) plus `pip-audit`
+for the CVE check the audit report recommended. No network-dependent smoke
+tests — those stay opt-in locally (`make smoke-live`).
+"""
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install (with optional extras the repo ships)
+        run: |
+          python -m pip install --upgrade pip setuptools
+          python -m pip install -e '.[dev,pdf]'
+      - name: Lint
+        run: ruff check src tests scripts
+      - name: Tests (offline)
+        run: pytest
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip setuptools
+          python -m pip install -e '.[dev,pdf]' pip-audit
+      - name: pip-audit (known CVEs in the resolved environment)
+        run: pip-audit --skip-editable

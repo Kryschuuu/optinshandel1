@@ -17,7 +17,7 @@ Performance-Aussage.
 | --- | --- | --- |
 | Tagesschluss des Kontrakts | `/v1beta1/options/bars`, `timeframe=1Day` | echt (ab Februar 2024) |
 | Basiswert-Schluss | `/v1beta1/stocks/{symbol}/bars` | echt |
-| Kontraktstammdaten (Strike, Verfall, Typ) | `paper-api.alpaca.markets/v2/options/contracts` — **Trading-API**, nicht Datenhost | echt |
+| Kontraktstammdaten (Strike, Verfall, Typ) | `paper-api.alpaca.markets/v2/options/contracts` — **Trading-API**, nicht Datenhost | echt (aktiv **und** abgelaufen) |
 | **Bid/Ask** | — | **nicht verfügbar** → modelliert |
 | **Implizite Volatilität** | aus dem Schlusskurs invertiert (Bisection) | abgeleitet, kein Vendor-IV |
 | **Open Interest** | `/v2/options/contracts` | nur **aktueller** Stand, nie historisch |
@@ -28,6 +28,13 @@ Zwei Hosts, zwei Zuständigkeiten — das ist die häufigste Fehlerquelle: Bars 
 Snapshots kommen von `data.alpaca.markets`, Kontraktstammdaten und Open Interest
 von `paper-api.alpaca.markets`. Wer die Kontrakte beim Datenhost abfragt, erhält
 einen 404, auch mit perfektem Key.
+
+Zweite Falle am selben Endpunkt: Alpaca liefert dort standardmäßig **nur
+`status=active`-Kontrakte**. Bereits verfallene Kontrakte sind `inactive` — ein
+historisches Zeitfenster (z. B. `--start 2024-02-01 --end 2026-01-01`) enthält
+also ausschließlich inactive Kontrakte, und eine reine active-Abfrage antwortet
+leer (`no_contracts`). Der Import fragt deshalb beide Statuswerte ab und führt
+die Ergebnisse dedupliziert zusammen.
 
 Zum Tarif: Der kostenlose Basic-Plan enthält Optionshistorie, aber nur
 15 Minuten verzögert und über den `indicative`-Feed, der laut Alpaca leicht

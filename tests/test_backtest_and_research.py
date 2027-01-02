@@ -179,3 +179,41 @@ def test_backtest_daily_pnl_resets_per_calendar_day():
     # The next calendar day starts a fresh daily P&L at zero.
     next_day = [a for a in recorded if a.day_start_equity != Decimal("1000000")]
     assert next_day and next_day[0].daily_pnl == 0
+
+
+def test_shared_black_scholes_kernel_matches_the_reference_formulas():
+    """One kernel serves benchmark, IV inversion and enrichment (no drift)."""
+    import math
+
+    from app.black_scholes import norm_cdf, price_and_delta
+    from app.schemas import OptionRight
+
+    spot, strike, years, iv, rate = 590.0, 580.0, 0.25, 0.28, 0.04
+    d1 = (math.log(spot / strike) + (rate + 0.5 * iv * iv) * years) / (iv * math.sqrt(years))
+    d2 = d1 - iv * math.sqrt(years)
+    discount = math.exp(-rate * years)
+    expected_call = spot * norm_cdf(d1) - strike * discount * norm_cdf(d2)
+    expected_put = strike * discount * norm_cdf(-d2) - spot * norm_cdf(-d1)
+    call_price, call_delta = price_and_delta(spot, strike, years, iv, rate, OptionRight.CALL)
+    put_price, put_delta = price_and_delta(spot, strike, years, iv, rate, OptionRight.PUT)
+    assert call_price == pytest.approx(expected_call, abs=1e-12)
+    assert put_price == pytest.approx(expected_put, abs=1e-12)
+    assert call_delta == pytest.approx(norm_cdf(d1), abs=1e-12)
+    assert put_delta == pytest.approx(norm_cdf(d1) - 1.0, abs=1e-12)
+    # Degenerate inputs return intrinsic values instead of raising.
+    intrinsic, delta = price_and_delta(spot, strike, 0.0, iv, rate, OptionRight.PUT)
+    assert intrinsic == pytest.approx(max(strike - spot, 0.0))
+    assert delta == 0.0  # spot (590) is above the strike (580): no intrinsic put delta
+
+
+def test_enrich_delta_and_alpaca_price_use_the_shared_kernel():
+    from app.black_scholes import price_and_delta
+    from app.data_layer.alpaca_history import _black_scholes_price
+    from app.data_layer.enrich import black_scholes_delta
+    from app.schemas import OptionRight
+
+    args = (590.0, 580.0, 0.25, 0.28, 0.04, OptionRight.CALL)
+    price, delta = price_and_delta(*args)
+    assert _black_scholes_price(*args) == pytest.approx(price, abs=1e-12)
+    assert black_scholes_delta(spot=590.0, strike=580.0, years=0.25, iv=0.28, rate=0.04,
+                               right=OptionRight.CALL) == pytest.approx(delta, abs=1e-12)

@@ -82,9 +82,21 @@ class SQLiteAuditLog:
                 )
             )
 
-    def list_events(self) -> list[AuditEvent]:
+    def list_events(self, limit: int | None = None) -> list[AuditEvent]:
         with self._lock:
-            return self._rows()
+            if limit is None:
+                return self._rows()
+            rows = self._connection.execute(
+                "SELECT event_json FROM audit_events ORDER BY sequence DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+            return [AuditEvent.model_validate(json.loads(row[0])) for row in reversed(rows)]
+
+    def count(self) -> int:
+        with self._lock:
+            return self._connection.execute(
+                "SELECT COUNT(*) FROM audit_events"
+            ).fetchone()[0]
 
     def verify(self) -> bool:
         with self._lock:

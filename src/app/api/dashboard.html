@@ -693,6 +693,29 @@
       return body;
     }
 
+    // -------------------------------------------------------------------- auth
+    // When the server runs with OPTINSHANDEL_API_TOKEN, every protected endpoint
+    // answers 401 until the X-API-Token header is sent. The dashboard asks once
+    // per browser session and keeps the token in sessionStorage (never persisted).
+    function apiToken() { return sessionStorage.getItem('api-token') || ''; }
+
+    async function apiFetch(path, options = {}) {
+      const headers = { ...(options.headers || {}) };
+      if (apiToken()) headers['X-API-Token'] = apiToken();
+      const response = await fetch(path, { ...options, headers });
+      if (response.status !== 401) return response;
+      const token = await openDialog({
+        title: 'API-Token benötigt',
+        desc: 'Die API ist mit OPTINSHANDEL_API_TOKEN geschützt. Bitte das Token eingeben (es bleibt nur in dieser Browser-Session).',
+        label: 'X-API-Token',
+        placeholder: 'Token',
+        confirmLabel: 'Übernehmen',
+      });
+      if (token === null || !token.trim()) throw new Error('Zugriff verweigert: kein API-Token angegeben.');
+      sessionStorage.setItem('api-token', token.trim());
+      return apiFetch(path, options);
+    }
+
     // ------------------------------------------------------------- rendering
     function renderKpis(session) {
       const grid = $('kpi-grid');
@@ -1044,7 +1067,7 @@
 
     // --------------------------------------------------------------- loading
     async function loadRadar() {
-      const report = await readJson(fetch('/api/v1/radar'));
+      const report = await readJson(apiFetch('/api/v1/radar'));
       if (report.status !== 'ok') return;
       const errors = report.errors.length ? ` · nicht abrufbar: ${report.errors.join('; ')}` : '';
       $('radar-caption').textContent = `${time(report.updated_at)} · ${report.markets.length} Märkte · ${report.trade}${errors}`;
@@ -1075,10 +1098,10 @@
       $('refresh').textContent = 'Lade …';
       try {
         const [health, session, killSwitch, audit] = await Promise.all([
-          readJson(fetch('/health')),
-          readJson(fetch('/api/v1/paper/session')),
-          readJson(fetch('/api/v1/kill-switch')),
-          readJson(fetch('/api/v1/audit/events')),
+          readJson(apiFetch('/health')),
+          readJson(apiFetch('/api/v1/paper/session')),
+          readJson(apiFetch('/api/v1/kill-switch')),
+          readJson(apiFetch('/api/v1/audit/events')),
         ]);
         state.health = health;
         state.session = session;
@@ -1167,7 +1190,7 @@
 
     async function postKillSwitch(path, payload, successMessage) {
       try {
-        const body = await readJson(fetch(path, {
+        const body = await readJson(apiFetch(path, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),

@@ -18,7 +18,7 @@ Keine davon holt selbst Marktdaten oder handelt. Das tun nur `bot` und `radar`. 
 2. Terminal 2: `make serve`.
 3. Browser: http://localhost:8000. Beenden mit `Ctrl+C`.
 
-**Sicherheit:** Es gibt keine Anmeldung. Wer die Adresse erreicht, sieht alles und kann den Kill-Switch betätigen. Für reine Eigennutzung `OPTINSHANDEL_API_HOST=127.0.0.1` in `.env` setzen. Nie ins Internet stellen.
+**Sicherheit:** Die API lauscht standardmäßig nur auf `127.0.0.1`. Wer die Adresse erreicht, sieht alles und kann den Kill-Switch betätigen — nie ins Internet stellen. Für Netzwerkzugriff `OPTINSHANDEL_API_TOKEN` setzen: alle geschützten Endpunkte verlangen dann den Header `X-API-Token`, das Dashboard fragt das Token einmal pro Browser-Session über einen Dialog ab (es bleibt nur in `sessionStorage`) und `python -m app serve` startet sonst gar nicht erst bei nicht-lokalem Host. Zusätzlich immer ein authentifizierendes Gateway vorschalten.
 
 ### Kopfzeile
 

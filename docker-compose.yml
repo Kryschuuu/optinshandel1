@@ -2,7 +2,9 @@ services:
   app:
     build: .
     ports:
-      - "8000:8000"
+      # Loopback on the host by default: the API has no login UI, so a wider
+      # publish needs OPTINSHANDEL_API_TOKEN (dashboard asks once for the token).
+      - "127.0.0.1:8000:8000"
     env_file:
       - .env
     volumes:

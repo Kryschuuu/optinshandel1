@@ -547,7 +547,21 @@ def _serve(args) -> None:
     from app.api.main import create_app
 
     settings = get_settings()
-    uvicorn.run(create_app(settings), host=settings.api_host, port=settings.api_port)
+    host = settings.api_host
+    loopback = (
+        host in {"127.0.0.1", "localhost", "::1"}
+        or host.startswith("127.")
+        or host.startswith("::ffff:127.")
+    )
+    if not loopback and not settings.api_token_value():
+        # Fail closed: an externally reachable API without a token exposes the
+        # kill switch, paper execution and account data to the whole network.
+        raise SystemExit(
+            f"Fehler: OPTINSHANDEL_API_HOST={host} ist nicht lokal, aber "
+            "OPTINSHANDEL_API_TOKEN ist nicht gesetzt. Setze ein Token (Header "
+            "X-API-Token) oder starte nur lokal (OPTINSHANDEL_API_HOST=127.0.0.1)."
+        )
+    uvicorn.run(create_app(settings), host=host, port=settings.api_port)
 
 
 def build_parser() -> argparse.ArgumentParser:

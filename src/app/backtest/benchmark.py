@@ -55,6 +55,7 @@ from app.backtest.stats import (
     summarize_distribution,
 )
 from app.backtest.suite import BacktestSuite, stress_result
+from app.black_scholes import price_and_delta
 from app.charts import line_chart
 from app.research_agent import AntiOverfittingGuard
 from app.risk_gate import RiskGate
@@ -138,31 +139,11 @@ EXIT_KWARGS: dict[str, Any] = {
 
 
 # ---------------------------------------------------------------------------
-# Black-Scholes (deterministic, dependency-free)
+# Black-Scholes: shared kernel (app.black_scholes), re-exported under the
+# historical name so the benchmark API stays stable.
 # ---------------------------------------------------------------------------
 
-
-def _norm_cdf(value: float) -> float:
-    return 0.5 * (1.0 + math.erf(value / math.sqrt(2.0)))
-
-
-def black_scholes(
-    spot: float, strike: float, years: float, iv: float, rate: float, right: OptionRight
-) -> tuple[float, float]:
-    """Return (price, delta) for a European option without dividends."""
-    if years <= 0 or iv <= 0:
-        intrinsic = max(spot - strike, 0.0) if right == OptionRight.CALL else max(strike - spot, 0.0)
-        delta = 1.0 if (right == OptionRight.CALL and spot > strike) else (
-            -1.0 if (right == OptionRight.PUT and spot < strike) else 0.0
-        )
-        return intrinsic, delta
-    sqrt_t = math.sqrt(years)
-    d1 = (math.log(spot / strike) + (rate + 0.5 * iv * iv) * years) / (iv * sqrt_t)
-    d2 = d1 - iv * sqrt_t
-    discount = math.exp(-rate * years)
-    if right == OptionRight.CALL:
-        return spot * _norm_cdf(d1) - strike * discount * _norm_cdf(d2), _norm_cdf(d1)
-    return strike * discount * _norm_cdf(-d2) - spot * _norm_cdf(-d1), _norm_cdf(d1) - 1.0
+black_scholes = price_and_delta
 
 
 # ---------------------------------------------------------------------------

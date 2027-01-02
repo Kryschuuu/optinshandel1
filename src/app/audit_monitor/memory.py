@@ -52,9 +52,14 @@ class MemoryAuditLog:
                 )
             )
 
-    def list_events(self) -> list[AuditEvent]:
+    def list_events(self, limit: int | None = None) -> list[AuditEvent]:
         with self._lock:
-            return [event.model_copy(deep=True) for event in self._events]
+            events = self._events if limit is None else self._events[-max(1, limit) :]
+            return [event.model_copy(deep=True) for event in events]
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self._events)
 
     def verify(self) -> bool:
         with self._lock:

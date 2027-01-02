@@ -1,6 +1,6 @@
 # Optinshandel1 — Options-Research und Paper-Trading
 
-**Version:** `0.1.0-alpha.15`
+**Version:** `0.1.0-alpha.16`
 
 **Status:** Alpha · nur Paper-Handel (kein echtes Geld) · Standard `EXECUTION_MODE=SHADOW_PAPER`
 
@@ -51,9 +51,10 @@ Ohne Schlüssel und Netz ausprobieren: `make demo`, `make tui`.
 ## Sicherheit
 
 - Keine Live-Orders. Live-Gates bleiben fail-closed.
-- Die API hat **keine Authentifizierung**: nur lokal betreiben (`OPTINSHANDEL_API_HOST=127.0.0.1`).
-- Schlüssel nur in `.env` oder Umgebung, nie in Git, Logs oder Chats.
-- `var/` (Konto, Audit, Berichte) ist nicht versioniert; selbst sichern.
+- Die API bindet standardmäßig an `127.0.0.1` (kein Login nötig). Für Netzwerkzugriff `OPTINSHANDEL_API_TOKEN` setzen — alle geschützten Endpunkte verlangen dann den Header `X-API-Token`, das Dashboard fragt einmal pro Browser-Session danach; ohne Token verweigert `python -m app serve` den Start bei nicht-lokalem Host. Immer zusätzlich hinter einem authentifizierenden Gateway betreiben.
+- `/api/*` ist mit Request-Budget je Client-IP (`429`) und Body-Limit (`413`) abgesichert; alle Antworten tragen Security-Header (`nosniff`, `DENY`, CSP). Details: [API](docs/API.md).
+- Schlüssel nur in `.env` oder Umgebung, nie in Git, Logs oder Chats. Die CLI-Flags `--api-key`/`--api-secret` des Alpaca-Imports sind veraltet (Prozessliste/Shell-Historie).
+- `var/` (Konto, Audit, Berichte) ist nicht versioniert und wird mit `0600` geschrieben; selbst sichern. Keine personenbezogenen Daten in Kill-Switch-Gründen oder Notizen eintragen.
 
 ## Entwicklung
 
