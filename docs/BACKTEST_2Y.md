@@ -1,15 +1,15 @@
 # 2-Jahres-Backtest: Vorgehen, Märkte und Berichte
 
 Dieses Dokument beschreibt den reproduzierbaren 2-Jahres-Backtest über alle
-registrierten Strategien. Es beantwortet drei Fragen: **welche Daten**, **wie
-wird gerechnet** und **wie liest man die Berichte**.
+registrierten Strategien: **welche Daten**, **wie gerechnet wird** und **wie man
+die Berichte liest**.
 
-> **Ehrlich vorweg:** Der mitgelieferte Datensatz ist **synthetisch**. Er ist
-> kein historischer Markt und der Bericht ist **keine Rendite-Aussage**. Der
-> Backtest prüft, ob die Pipeline konsistent rechnet, ob die Strategien unter
-> identischen Bedingungen plausibel reagieren und wie stark das Ergebnis von
-> Exit-Logik und Kosten abhängt. Für echte Renditeaussagen braucht es lizenzierte
-> historische Optionsdaten (siehe [Echte Daten einsetzen](#echte-daten-einsetzen)).
+> **Ehrlich vorweg:** Der mitgelieferte Datensatz ist **synthetisch**. Er ist kein
+> historischer Markt und der Bericht ist **keine Rendite-Aussage**. Der Backtest
+> prüft, ob die Pipeline konsistent rechnet, wie robust eine Strategie über viele
+> Marktwelten ist und wie stark das Ergebnis von Exit-Logik, Kosten und Zufall
+> abhängt. Für echte Renditeaussagen braucht es lizenzierte historische
+> Optionsdaten (siehe [Echte Daten einsetzen](#echte-daten-einsetzen)).
 
 ## Inhalt
 
@@ -20,83 +20,85 @@ wird gerechnet** und **wie liest man die Berichte**.
 5. [Datenmodell: Snapshots und Optionsscheine](#datenmodell-snapshots-und-optionsscheine)
 6. [Backtest-Verfahren](#backtest-verfahren)
 7. [Varianten](#varianten)
-8. [Berichte und Kennzahlen](#berichte-und-kennzahlen)
-9. [Ergebnisse im Überblick](#ergebnisse-im-überblick)
-10. [Grenzen](#grenzen)
-11. [Echte Daten einsetzen](#echte-daten-einsetzen)
-12. [Reproduzierbarkeit](#reproduzierbarkeit)
+8. [Robustheit: die vier Vertrauens-Schichten](#robustheit-die-vier-vertrauens-schichten)
+9. [Berichte und Kennzahlen](#berichte-und-kennzahlen)
+10. [Ergebnisse im Überblick](#ergebnisse-im-überblick)
+11. [Grenzen](#grenzen)
+12. [Echte Daten einsetzen](#echte-daten-einsetzen)
+13. [Reproduzierbarkeit](#reproduzierbarkeit)
 
 ## Schnellstart
 
 ```bash
-python scripts/backtest_2y.py
+python scripts/backtest_2y.py          # oder: make backtest-2y
 ```
 
-Das Skript generiert die Daten, rechnet alle Varianten und schreibt die Berichte
-nach `var/backtests/backtest_2y/`. Laufzeit: ca. 20 Sekunden. Alternativ:
+Erzeugt Daten, rechnet alle Varianten und Robustheits-Schichten und schreibt die
+Berichte nach `var/backtests/backtest_2y/`. Laufzeit: **ca. 70 Sekunden** auf
+einem Kern, ca. 1,5 GB RAM (3 Märkte × 3 Marktwelten, tägliche Auflösung).
+
+Schneller Blick (ohne Monte-Carlo und Walk-Forward, wöchentliche Auflösung):
 
 ```bash
-make backtest-2y
+python scripts/backtest_2y.py --frequency weekly --seeds 1 --no-walk-forward
 ```
 
 Weitere Optionen:
 
 ```bash
-# Nur ausgewählte Märkte und Strategien
 python scripts/backtest_2y.py --markets SPY QQQ --strategies weekly14 setforget100
-
-# Anderer Seed (andere synthetische Welt), anderes Zielverzeichnis
+python scripts/backtest_2y.py --seeds 5                  # mehr Marktwelten
 python scripts/backtest_2y.py --seed 7 --output-dir var/backtests/lauf2
-
-# Daten einmal sichern und später wiederverwenden
-python scripts/backtest_2y.py --save-data
-python scripts/backtest_2y.py --data-dir var/backtests/data
+python scripts/backtest_2y.py --save-data                # Snapshots sichern
+python scripts/backtest_2y.py --data-dir var/backtests/data   # gespeicherte Daten nutzen
 ```
 
 ## Ziel und Fragestellungen
 
-Der Backtest soll vier Fragen beantworten:
-
-1. **Funktioniert die Pipeline?** Risk-Gate, Strategien, Engine, Berichte
-   müssen über zwei Jahre und hunderte Trades konsistent durchlaufen.
-2. **Wie unterscheiden sich die Strategien** unter identischen Bedingungen
-   (gleiche Daten, gleiche Kosten, gleiches Kapital)?
-3. **Wie stark hängt das Ergebnis von der Exit-Logik ab?** Halten bis
-   Profit-Ziel/Verfall vs. Schließen nach einem Snapshot.
-4. **Wie empfindlich ist das Ergebnis** gegenüber Kosten, Ausreißern
-   (Stresstests) und dem Zeitraum (Out-of-Sample)?
+1. **Funktioniert die Pipeline?** Risk-Gate, Strategien, Engine und Berichte
+   müssen über zwei Jahre, hunderte Trades und mehrere Marktwelten konsistent
+   durchlaufen.
+2. **Wie unterscheiden sich die Strategien** unter identischen Bedingungen?
+3. **Wie viel davon ist Zufall?** Eine einzelne Zahl ist ein Pfad durch einen
+   Datensatz — erst die Verteilung über mehrere Welten und die Korrektur für
+   die Anzahl der Versuche macht sie belastbar.
+4. **Wie stark hängt das Ergebnis** von Exit-Logik, Kosten und Zeitraum ab?
 
 ## Daten: Warum synthetisch?
 
 Der Sandbox- und CI-Betrieb hat keinen Zugriff auf kostenpflichtige historische
 Optionsdaten. `yfinance` liefert nur Live-Kurse, keine Punkt-in-Zeit-Ketten über
-zwei Jahre; die vorhandenen Provider (`polygon`, `massive`, `sugra`) brauchen
-API-Keys. Ein Backtest auf echten Daten wäre also im Repository nicht
-reproduzierbar — und genau das ist die wichtigste Eigenschaft eines Backtests.
+zwei Jahre; die vorhandenen Provider (`massive`, `sugra`, `yahoo`) brauchen
+API-Keys, und der Massive-Adapter kann historische Ketten grundsätzlich nicht
+bedienen (`/v3/snapshot/options` ist live-only). Ein Backtest auf echten Daten
+wäre im Repository nicht reproduzierbar — und genau das ist die wichtigste
+Eigenschaft eines Backtests.
 
 Deshalb wird ein **deterministischer, dokumentierter** Datensatz erzeugt:
 
 | Baustein | Umsetzung |
 |---|---|
 | Kursprozess | Geometrische Brownsche Bewegung mit zwei Regimen (Markov-Wechsel) |
-| Ruhiges Regime | 8 % Drift, 13 % Volatilität p. a. |
-| Stress-Regime | −18 % Drift, 30 % Volatilität p. a. |
-| Wechselwahrscheinlichkeit | 2 % pro Woche |
+| Ruhiges Regime | +12 % Drift, 14 % Volatilität p. a. |
+| Stress-Regime | −35 % Drift, 32 % Volatilität p. a. |
+| Wechsel | 1,5 %/Woche ruhig → Stress, 15 %/Woche Stress → ruhig |
+| Stationäre Verteilung | ~9 % der Zeit Stress, ~7 Wochen je Episode |
+| Erwartete Kennzahlen | ~7,7 % Drift p. a., ~16 % Volatilität p. a. |
 | Optionspreise | Black-Scholes, dividendenfrei, Zins 4 % |
 | Volatilitätsstruktur | Smile (IV wächst mit Abstand vom Geld), Put-Skew +5 % |
 | Geld-Brief-Spanne | 2 % am Geld, bis 8 % am Rand der Kette |
 | Liquidität | Open Interest und Volumen nehmen mit dem Abstand vom Geld ab |
-| Volatilitätsniveau | folgt der realisierten Volatilität der letzten 20 Wochen mit Rauschen |
+| Volatilitätsniveau | folgt der realisierten Volatilität der letzten 20 Beobachtungen |
 
-Der Datensatz ist **reproduzierbar**: gleicher Seed ⇒ gleiche Zahlen. Er ist
-bewusst so gebaut, dass er die Filter der Strategien auch wirklich auslöst
-(IV/HV-Verhältnis, Red Days, Liquiditäts- und Spread-Grenzen).
+Die Regime sind bewusst **asymmetrisch**: eine 50/50-Verteilung würde einen
+permanenten Bärenmarkt erzeugen und jede Put-Verkaufsstrategie strukturell
+schlecht aussehen lassen. Mit 9 % Stresszeit clustern Krisen so, wie sie real
+clustern, und der Erwartungswert liegt bei langfristigen US-Aktien-Indizes.
 
 ## Märkte und Zeitraum
 
-Empfohlen und voreingestellt sind drei US-ETF-Optionen, weil sie die liquidesten
-Optionsmärkte mit wöchentlichen Verfällen sind und die Buchstrategien
-(SPY/QQQ/IWM, 30–50 Delta, 7–150 Tage) exakt darauf passen:
+Voreingestellt sind drei US-ETF-Optionen — die liquidesten Optionsmärkte mit
+wöchentlichen Verfällen, passend zu den Buch-Laufzeiten (7–150 Tage):
 
 | Markt | Startkurs | Begründung |
 |---|---:|---|
@@ -104,14 +106,17 @@ Optionsmärkte mit wöchentlichen Verfällen sind und die Buchstrategien
 | `QQQ` | 550 | Nasdaq 100, höhere Volatilität, testet Filter und Sizing |
 | `IWM` | 220 | Russell 2000, niedriger Kurs → mehr Kontrakte im Risk-Budget |
 
-Zeitraum: **3. Januar 2025 bis 25. Dezember 2026** — 104 wöchentliche Snapshots
-(jeder Freitag, 16:00 UTC). Die Aufteilung ist chronologisch und disjunkt:
-Training 2025, Test 2026.
+Zeitraum: **3. Januar 2025 bis 31. Dezember 2026**, **täglich** (jeder Werktag,
+16:00 UTC) — 520 Snapshots. Wöchentlich sind es 104 Snapshots (jeder Freitag).
 
-Ein einzelner Snapshot enthält 16 Verfälle (0–105 Tage, wöchentliches Raster) mit
-je ~43 festen Strikes (5-Punkte-Raster) und beiden Rechten — rund 1.400 Quotes.
-Das wöchentliche Expirationsraster ist nötig, damit ein Kontrakt aus Woche *N*
-in Woche *N+1* noch existiert; sonst könnte die Engine nicht schließen.
+Täglich ist der Standard, weil eine Strategie mit 35 %-Profit-Ziel oder Stop
+sonst nur einmal pro Woche geprüft würde: Intraweek-Ausstiege wären unsichtbar
+und die Haltezeit künstlich auf Vielfache einer Woche gestreckt.
+
+Jeder Snapshot enthält ~8 Expirations × ~32 Strikes × 2 Rechte ≈ 500 Quotes.
+Die Verfälle sind auf **echte Freitage** verankert (kurzfristig alle Weeklies,
+danach die Monats-Verfälle), damit ein Kontrakt aus einem Snapshot im nächsten
+noch existiert — sonst könnte die Engine nicht schließen.
 
 ## Datenmodell: Snapshots und Optionsscheine
 
@@ -120,12 +125,11 @@ Jeder Snapshot ist ein vollständiger, punktgenauer `MarketSnapshot`:
 - alle Zeitstempel identisch (`as_of`, Quote-Zeitstempel),
 - `data_quality = COMPLETE`,
 - Regime mit `vix_level`, `iv_20d_hv_ratio`, `red_day`, `tail_risk_score`,
-- Metadaten mit dem wahren synthetischen Regime (nur für die Auswertung,
-  nicht für die Strategie).
+- Metadaten mit dem wahren synthetischen Regime (nur für die Auswertung).
 
 Damit prüft das **Risk-Gate wie in Produktion**: Frische (900 s), Spread- und
 Liquiditätsgrenzen, Kapital- und Drawdown-Limits, Fail-Closed bei fehlenden
-Daten. Die Strategien sehen exakt das, was sie auch live sehen würden.
+Daten.
 
 ## Backtest-Verfahren
 
@@ -134,10 +138,9 @@ Daten. Die Strategien sehen exakt das, was sie auch live sehen würden.
 2. **Entscheidung nur aus dem aktuellen Snapshot** (kein Look-ahead).
 3. **Kosten:** 0,65 je Leg, 2 bps ungünstige Slippage auf Entry *und* Exit.
    Ausstieg immer zur ungünstigen Seite: Verkauf zum Bid, Kauf zum Ask.
-4. **Exit-Policy:** Standard im Benchmark ist `hold_until_exit`. Die Engine
-   folgt dann der Strategie: Profit-Ziel und maximaler Verlust stammen aus dem
-   Intent (also aus dem Buchregelwerk), dazu Verfall und ein Halte-Cap von
-   25 Bars. Details in [BACKTESTING.md](BACKTESTING.md#exit-policy).
+4. **Exit-Policy `hold_until_exit`:** Profit-Ziel und maximaler Verlust stammen
+   aus dem Strategie-Intent (also aus dem Buchregelwerk), dazu Verfall und ein
+   Halte-Cap. Details in [BACKTESTING.md](BACKTESTING.md#exit-policy).
 5. **Risk-Gate aktiv** mit Produktions-Defaults; jeder Block wird protokolliert
    und im Bericht als Grund ausgewiesen.
 
@@ -148,17 +151,47 @@ Jede Kombination aus Markt und Strategie durchläuft sieben Läufe:
 | Variante | Zweck |
 |---|---|
 | `baseline` | Zwei Jahre, mit Kosten, Exit nach Buchregel — die Hauptzahl |
-| `next_quote` | Altes Engine-Verhalten: Schließen nach einem Snapshot (Exit-Sensitivität) |
+| `next_quote` | Altes Engine-Verhalten: Schließen beim nächsten Snapshot |
 | `no_costs` | Ohne Gebühren und Slippage (Kosten-Sensitivität) |
 | `train` | Nur 2025 |
 | `test` | Nur 2026 (Out-of-Sample, Strategie unverändert) |
 | `stress_crash` | Je Trade 1 % des Startkapitals zusätzlich verloren |
 | `stress_spike` | Je Trade 1 % des Startkapitals zusätzliche Ausführungskosten |
 
-Die Stresstests sind **Szenarioanalyse auf dem beobachteten Trade-Set**, keine
-Regime-Prognose. Zusätzlich wird die Baseline nach **Entry-Regime**
-(ruhig/Stress) und nach **Monat** ausgewertet, und alle Skip-/Block-Gründe werden
-gezählt.
+## Robustheit: die vier Vertrauens-Schichten
+
+Eine Zahl aus einem Lauf ist keine Evidenz. Deshalb kommen vier Schichten dazu:
+
+**1. Benchmarks — was muss geschlagen werden?**
+Buy & Hold (als Verteilung über alle Marktwelten), Cash zum Zins und ein
+**Zufallseinstieg** mit identischer Engine, identischen Kosten und identischer
+Exit-Regel. Ein Ergebnis, das den Zufallseinstieg nicht schlägt, ist kein Können.
+
+**2. Monte-Carlo über Marktwelten**
+Jede Strategie läuft in mehreren unabhängigen synthetischen Welten (`--seeds`,
+Standard 3) je Markt. Der Bericht zeigt Median, 5–95 %-Band, **Anteil positiver
+Welten** und den schlechtesten Fall. „9/9 positiv mit P05 über null" ist eine
+andere Aussage als „+26.429 in einem Lauf".
+
+**3. Walk-Forward über aufeinanderfolgende Quartale**
+Nach 6 Monaten Vorlauf laufen die Strategien in allen folgenden 3-Monats-Fenstern
+(ca. 6 Fenster × 3 Märkte). Ausgewiesen werden Fenster mit Trades, davon
+positive, Median und schlechtestes Fenster. Eine Edge, die nur in einem Quartal
+existiert, ist keine Edge. (Die Strategien haben keine gefitteten Parameter,
+daher wird der Vorlauf nicht zum Training genutzt — gemessen wird Stabilität
+über Zeit.)
+
+**4. Statistik und Multiple Testing**
+- **Sharpe Ratio** aus der Equity-Kurve (annualisiert).
+- **Bootstrap-Konfidenzintervall** der Expectancy (2.000 Resamples, Seed-fest).
+- **Deflated Sharpe Ratio** (Bailey & López de Prado): Wahrscheinlichkeit, dass
+  der Sharpe *nach* Korrektur um die Anzahl aller getesteten Varianten noch über
+  null liegt. 95 %+ ist belastbar, unter 90 % ist es Rauschen.
+- **PBO (Probability of Backtest Overfitting)** per CSCV über 8 Blöcke: Wie oft
+  landet der In-Sample-Sieger out-of-sample unter dem Median? 0 % = robust,
+  50 % = Münzwurf.
+- **AntiOverfittingGuard** validiert die Spezifikation (chronologischer Split,
+  Out-of-Sample-Flag, Grid-Größe) und meldet Verstöße im Bericht.
 
 ## Berichte und Kennzahlen
 
@@ -166,39 +199,39 @@ gezählt.
 
 | Datei | Inhalt |
 |---|---|
-| `summary.md` | Lesbarer Bericht: Überblick, Gesamtsicht, Ranking, Exit-Vergleich, Train/Test, Kosten, Stress, Regime, Skip-Gründe |
-| `summary.json` | Dieselben Zahlen maschinenlesbar (alle Varianten, Trades, Equity-Kurven) |
+| `summary.md` | Lesbarer Bericht: Überblick, Benchmarks, Gesamtsicht, Monte-Carlo, Walk-Forward, Statistik/PBO, Ranking, Exit-Vergleich, Train/Test, Kosten, Stress, Regime, Skip-Gründe |
+| `summary.json` | Dieselben Zahlen maschinenlesbar (alle Varianten, Trades, Equity-Kurven, MC-Details) |
 | `trades.csv` | Jeder Baseline-Trade mit Zeiten, PnL, Kosten, Maximalverlust und Exit-Grund |
 | `equity_<strategie>_<markt>.svg` | Equity-Kurve je Lauf (HTML mit SVG, ohne Abhängigkeiten) |
 
-Kennzahlen je Lauf: Netto-PnL, Expectancy (absolut und in % des Startkapitals),
-Win-Rate, maximaler Drawdown, Erholungszeit in Bars, 5 %-Tail-Loss, Gebühren,
-Slippage, Anzahl Gewinner/Verlierer.
-
 ## Ergebnisse im Überblick
 
-Aus dem Referenzlauf (Seed 42, 51 Läufe, 774 Baseline-Trades). **Nur relativ
-lesbar, keine Rendite-Aussage:**
+Referenzlauf (Seed 42, 3 Marktwelten, täglich, 1.513 Baseline-Trades, PBO 16,7 %).
+**Nur relativ lesbar, keine Rendite-Aussage:**
 
-- **`setforget100`** ist der stärkste Lauf: 55 Trades, 92,7 % Win-Rate,
-  +99.973 Netto, praktisch ohne Drawdown — deckt sich mit der Buchaussage
-  (30 Delta, 100 Tage, 20 % Profit-Ziel).
-- **`weekly14` / `weekly14friday`** sind robust und häufig: 126 bzw. 88 Trades,
-  ~70 % Win-Rate, positiv. Freitags-Variante verdient mehr pro Trade.
-- **`kaching` / `kachingspread`** handeln am häufigsten (184 / 58 Trades) und
-  tragen das größte Risiko: Drawdown 10–11 % und deutlich negative Summe. Das
-  ist genau die Buchaussage „hohes Risiko, kleine Positionsgröße" — die
-  Strategie ist ohne strikte Größenbegrenzung ruinös.
-- **Vertikale Spreads** (`royalbullput`, `royalbearcall`, `royalbullcall`,
-  `royalbearput`) handeln wegen 90-Tage-Laufzeit nur 10–21 Mal; die Kennzahlen
-  sind entsprechend schwach belastbar.
-- **Elf Läufe ohne Trades** sind Fail-Closed, kein Fehler: `coveredcall` braucht
-  eine Aktienposition (die Engine führt kein Aktienbuch), `smallaccount` setzt
-  ein kleines Konto voraus.
-- **Exit-Logik dominiert:** Im `next_quote`-Vergleich (Schließen nach einer
-  Woche) kippen mehrere Strategien ins Negative, weil kein Theta verdient wird.
-  Der Bericht stellt beide Zahlen je Lauf gegenüber — das ist der wichtigste
-  Grund, die Exit-Policy explizit zu machen.
+- **`setforget100`** ist der robusteste Lauf: 225 Trades, 91,6 % Win-Rate,
+  **9/9 Welten positiv**, 5 %-Quantil +16.428, Deflated Sharpe 0,71–0,84.
+  Deckt sich mit der Buchaussage (30 Delta, 100 Tage, 20 % Profit-Ziel).
+- **`weekly14` / `weekly14friday`**: 140–147 Trades, ~80 % Win-Rate, 16 von 18
+  Walk-Forward-Fenstern positiv. Die Freitags-Variante verdient mehr pro Trade.
+- **`playbook3535`**: 9/9 Welten positiv, aber kleiner Median (+3.923).
+- **`kaching` / `kachingspread`**: höchste Aktivität (292 / 58 Trades) und das
+  größte Risiko. `kaching` ist mit 5/9 positiven Welten und einem 5 %-Quantil
+  von −338.455 nicht robust; `kachingspread` ist mit 1/9 klar überfit. Genau die
+  Buchwarnung „hohes Risiko, kleine Positionsgröße".
+- **Vertikale Spreads** (`royalbullput`, `royalbearcall`, `royalbearput`) sind in
+  **0/9** Welten positiv und in Walk-Forward schwach — die Struktur trägt die
+  Kosten bei 90 Tagen Laufzeit nicht.
+- **PBO**: SPY 40 %, QQQ 2,9 %, IWM 7,1 % (Mittel 16,7 %). Der SPY-Wert zeigt,
+  wie stark ein einzelner Markt das Gesamtbild verzerren kann.
+- **Sechs Läufe ohne Trades** sind Fail-Closed: `coveredcall` braucht eine
+  Aktienposition (die Engine führt kein Aktienbuch), `smallaccount` ein kleines
+  Konto.
+
+Der Vorher-Nachher-Vergleich dieser Ausbaustufe ist selbst ein Befund: mit
+wöchentlicher Auflösung und 50/50-Regimen lag PBO bei **40 %** und Buy & Hold in
+allen Märkten tief negativ — ein Artefakt der Datenkonstruktion, kein
+Strategieergebnis.
 
 ## Grenzen
 
@@ -207,52 +240,50 @@ lesbar, keine Rendite-Aussage:**
 - **Eine Campaign zur Zeit**: parallele Positionen (Kern der Buchstrategien wie
   AMP 1-2-2 mit vier Layern) werden nicht abgebildet; die Rendite wird
   systematisch unterschätzt.
-- **Wöchentliche Auflösung**: Intraweek-Bewegungen und Stop-Auslösungen
-  innerhalb der Woche bleiben unsichtbar; die Haltezeit ist ein Vielfaches einer
-  Woche.
-- **Kein Aktienbuch**: `coveredcall` und die Wheel-Call-Seite können nicht
-  handeln.
-- **Volatilitätsniveau** folgt der realisierten Volatilität; die absolute Höhe
-  der Optionspreise ist daher modelliert, nicht gemessen.
+- **Tägliche Auflösung**: Intraday-Stops und -Ausstiege bleiben unsichtbar.
+- **Kein Aktienbuch**: `coveredcall` und die Wheel-Call-Seite können nicht handeln.
+- **Volatilitätsniveau** folgt der realisierten Volatilität; die absolute Höhe der
+  Optionspreise ist modelliert, nicht gemessen.
 - **Stresstests** sind Trade-Outcome-Schocks, keine Pfad-Simulation.
-- **Ein Kapital für alle Strategien**: `smallaccount` (kleines Konto) und
-  `amp122book` (SPX-Margin ab 100 k) sind damit nicht artgerecht kalibriert.
+- **Ein Kapital für alle Strategien**: `smallaccount` und `amp122book` (SPX-Margin
+  ab 100 k) sind damit nicht artgerecht kalibriert.
+- **Drei Marktwelten** sind ein Kompromiss aus Laufzeit und Aussage; der Bericht
+  nennt die Anzahl überall, weil sie die Breite der Intervalle bestimmt.
 
 ## Echte Daten einsetzen
 
-Der Benchmark liest dieselbe Struktur wie die Produktion. Wer lizenzierte
-Historie hat, legt sie als JSON ab und überspringt die Generierung:
+Der Benchmark liest dieselbe Struktur wie die Produktion:
 
 ```bash
-# Erwartetes Format: {"snapshots": [ ...MarketSnapshot... ]}
+# Erwartetes Format: {"snapshots": [ ...MarketSnapshot... ]} je <SYMBOL>.json
 python scripts/backtest_2y.py --data-dir pfad/zu/snapshots/
 ```
-
-Erwartet wird je Markt eine Datei `<SYMBOL>.json`. Ein Snapshot pro Handelstag
-(oder pro Woche) mit vollständiger Kette, `COMPLETE`-Qualität und konsistenten
-Zeitstempeln. Vorhandene Provider: `src/app/data_layer/` (`polygon`, `massive`,
-`sugra`, `yahoo`), Details in [ADAPTERS.md](ADAPTERS.md).
 
 **Mindestanforderungen an echte Daten**, sonst sind die Ergebnisse nicht
 belastbar:
 
 1. Punkt-in-Zeit-Ketten (keine nachträglich korrigierten Kurse),
-2. Bid/Ask, nicht nur Mid-Preise,
+2. Bid/Ask statt nur Mid-Preise,
 3. Open Interest und Volumen je Kontrakt,
-4. durchgehende Historie über den gesamten Zeitraum (Lücken verzerren die
-   Auswahl der Legs),
-5. Verfallsregeln (American/European, Settlement) passend zum Modell.
+4. durchgehende Historie (Lücken verzerren die Leg-Auswahl),
+5. Verfallsregeln und Settlement passend zum Modell,
+6. survivorship-freies Universum (delistete Symbole einschließen).
+
+Bezugsquellen und Kosten stehen in der Antwort auf die Frage „wie macht man das
+aussagekräftiger"; kurz: Alpaca (kostenlos, Optionshistorie ab Februar 2024),
+Massive/Polygon Options Basic (kostenlos, 2 Jahre EOD), ThetaData (EOD frei ab
+Mitte 2023, 40 $/Monat mit Griechen), für echte NBBO-Quotes Massive Advanced
+(199 $) oder ThetaData Standard (80 $).
 
 ## Reproduzierbarkeit
 
-- Gleicher Seed ⇒ identische Snapshots und identische Berichte (bis auf den
-  Zeitstempel `generated_at`).
-- Alle Parameter stehen im Kopf von `summary.md` und in `summary.json` unter
-  `parameters`.
-- Der Lauf braucht nur die Standardbibliothek und die Projektabhängigkeiten —
-  keine Netzverbindung.
+- Gleicher Seed ⇒ identische Snapshots und identische Berichte (bis auf
+  `generated_at`).
+- Alle Parameter stehen im Kopf von `summary.md` und in `summary.json`.
+- Keine Netzverbindung nötig, keine Zusatzpakete.
 - Tests: `tests/test_benchmark_2y.py` sichert Determinismus, Datenqualität,
-  Loader-Roundtrip, alle sieben Varianten und die Fehlerfälle der Exit-Parameter.
+  Freitags-Verfälle, Walk-Forward-Fenster, Monte-Carlo-Struktur, Benchmarks,
+  Guard und die Statistik (Quantile, Bootstrap, Deflated Sharpe, PBO).
 
 ## Verwandte Dokumente
 

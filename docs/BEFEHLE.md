@@ -90,7 +90,7 @@ Optionen von `journal`: `--output PFAD`, `--state PFAD`, `--audit PFAD`, `--csv`
 
 Optionen von `paper` zusätzlich: `--feed mock|massive|auto` (`polygon` = alter Name), `--symbol`, `--as-of`, `--fee-per-leg`, `--slippage-bps`, `--output`.
 
-Optionen von `backtest-2y`: `--markets SPY QQQ` (Standard SPY QQQ IWM), `--strategies NAME ...` (Standard alle), `--seed`, `--initial-equity`, `--risk-budget`, `--fee-per-leg`, `--slippage-bps`, `--shock-pct`, `--output-dir` (Standard `var/backtests/backtest_2y`), `--save-data`, `--data-dir`. Vorgehen und Berichte: [BACKTEST_2Y.md](BACKTEST_2Y.md).
+Optionen von `backtest-2y`: `--markets SPY QQQ` (Standard SPY QQQ IWM), `--strategies NAME ...` (Standard alle), `--frequency daily|weekly` (Standard daily), `--seeds N` (Marktwelten für Monte-Carlo, Standard 3), `--no-walk-forward`, `--no-random-baseline`, `--seed`, `--initial-equity`, `--risk-budget`, `--fee-per-leg`, `--slippage-bps`, `--shock-pct`, `--output-dir` (Standard `var/backtests/backtest_2y`), `--save-data`, `--data-dir`. Vorgehen und Berichte: [BACKTEST_2Y.md](BACKTEST_2Y.md).
 
 Optionen von `backtest`: `--data`, `--initial-equity` (Standard 1.000.000), `--risk-budget` (20.000), `--base-quantity`, `--fee-per-leg`, `--slippage-bps`, `--output`, `--out-of-sample --train-end ISO [--test-start ISO]`, `--stress-test --stress-scenario crash|spike --stress-shock-pct 0.05`.
 

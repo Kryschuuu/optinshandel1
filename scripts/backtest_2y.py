@@ -10,6 +10,8 @@ Weitere Optionen::
 
     python scripts/backtest_2y.py --markets SPY QQQ --strategies weekly14 playbook3535
     python scripts/backtest_2y.py --seed 7 --output-dir var/backtests/lauf2
+    python scripts/backtest_2y.py --frequency weekly --seeds 1   # schneller Lauf
+    python scripts/backtest_2y.py --seeds 5 --no-walk-forward    # mehr Marktwelten
     python scripts/backtest_2y.py --save-data          # Snapshots als JSON sichern
     python scripts/backtest_2y.py --data-dir var/backtests/data   # gespeicherte Daten nutzen
 
@@ -30,6 +32,7 @@ from app.backtest.benchmark import (
     DEFAULT_RISK_BUDGET,
     DEFAULT_SHOCK_PCT,
     DEFAULT_SLIPPAGE_BPS,
+    FREQUENCIES,
     MARKETS,
     run_benchmark,
     write_reports,
@@ -49,7 +52,23 @@ def main() -> int:
         "--strategies", nargs="+", default=list(STRATEGY_NAMES),
         help="Strategien (Default: alle registrierten)",
     )
-    parser.add_argument("--seed", type=int, default=42, help="RNG-Seed (Default: 42)")
+    parser.add_argument("--seed", type=int, default=42, help="RNG-Seed der Hauptwelt (Default: 42)")
+    parser.add_argument(
+        "--seeds", type=int, default=3,
+        help="Anzahl unabhängiger Marktwelten für die Monte-Carlo-Verteilung (Default: 3)",
+    )
+    parser.add_argument(
+        "--frequency", choices=FREQUENCIES, default="daily",
+        help="Snapshot-Auflösung: daily ist realistisch für Stops/Profit-Ziele (Default)",
+    )
+    parser.add_argument(
+        "--no-walk-forward", dest="walk_forward", action="store_false",
+        help="Walk-Forward-Fenster überspringen (deutlich schneller)",
+    )
+    parser.add_argument(
+        "--no-random-baseline", dest="random_baseline", action="store_false",
+        help="Zufallseinstieg-Benchmark überspringen",
+    )
     parser.add_argument("--initial-equity", default=str(DEFAULT_INITIAL_EQUITY))
     parser.add_argument("--risk-budget", default=str(DEFAULT_RISK_BUDGET))
     parser.add_argument("--fee-per-leg", default=str(DEFAULT_FEE_PER_LEG))
@@ -80,11 +99,18 @@ def main() -> int:
     if args.data_dir:
         markets = {symbol: 0.0 for symbol in args.markets}
 
-    print(f"Starte 2-Jahres-Backtest: {len(markets)} Märkte x {len(args.strategies)} Strategien ...")
+    print(
+        f"Starte 2-Jahres-Backtest: {len(markets)} Märkte x {len(args.strategies)} Strategien "
+        f"x {args.seeds} Marktwelten ({args.frequency}) ..."
+    )
     report = run_benchmark(
         markets=markets,
         strategies=args.strategies,
         seed=args.seed,
+        seeds=args.seeds,
+        frequency=args.frequency,
+        walk_forward=args.walk_forward,
+        include_random_baseline=args.random_baseline,
         initial_equity=Decimal(args.initial_equity),
         risk_budget=Decimal(args.risk_budget),
         fee_per_leg=Decimal(args.fee_per_leg),
@@ -96,7 +122,10 @@ def main() -> int:
     paths = write_reports(report, Path(args.output_dir))
 
     total_trades = sum(r["baseline"]["total_trades"] for r in report["results"])
+    pbo = report.get("pbo", {}).get("overall", {}).get("pbo")
     print(f"Fertig: {total_trades} Baseline-Trades über {len(report['results'])} Läufe.")
+    if pbo is not None:
+        print(f"Overfitting-Risiko (PBO): {pbo * 100:.1f} %")
     print(f"Bericht (Markdown): {paths['markdown']}")
     print(f"Bericht (JSON):     {paths['json']}")
     print(f"Trades (CSV):       {paths['trades_csv']}")
