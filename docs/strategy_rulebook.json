@@ -1,0 +1,964 @@
+{
+  "version": "1.0.0",
+  "date": "2027-01-02",
+  "language": "de",
+  "sources": [
+    {
+      "id": "B1",
+      "file": "Options_Trading_Income_Backed_by_5_Years_of_Data_Strasse,_Rolf.pdf",
+      "author": "Rolf Strasse",
+      "pages": 176,
+      "detail": "backgetestet"
+    },
+    {
+      "id": "B2",
+      "file": "Options_Trading_How_to_Turn_Every_Friday_into_Payday_Using_Weekly.pdf",
+      "author": "T.R. Lawrence",
+      "pages": 159,
+      "detail": "Regelwerk mit Zahlen"
+    },
+    {
+      "id": "B3",
+      "file": "ALL MARKET TRADING PROFITS_KARL DOMM, NICK AHRENS.pdf",
+      "author": "Karl Domm / Nick Ahrens",
+      "pages": 187,
+      "detail": "Struktur exakt, Management-Tabelle leer"
+    },
+    {
+      "id": "B4",
+      "file": "Options_Trading_101_From_Understanding_the_Types_of_Options_and.pdf",
+      "author": "James Royal",
+      "pages": 260,
+      "detail": "Lehrbuch, nur illustrative Beispiele"
+    },
+    {
+      "id": "B5",
+      "file": "Options_Trading_A_to_Z_Financial_Freedom_Books_Series_Book_2_Rolf.pdf",
+      "author": "Rolf Strasse",
+      "pages": 4,
+      "detail": "nur Cover + QR-Codes, keine Regeln"
+    }
+  ],
+  "legend": {
+    "BUCHWERT": "woertlich aus dem Buch",
+    "NICHT_DEFINIERT": "Buch schweigt; standardwert_vorschlag ist begruendet, aber keine Buchaussage",
+    "ILLUSTRATIV": "Beispielzahl aus dem Buch, keine Regel"
+  },
+  "strategies": [
+    {
+      "id": "S1",
+      "name": "Weekly Puts Held to Expiration",
+      "book": "Strasse Income (5 Years of Data)",
+      "chapter": "Ch. 14",
+      "impl": "weekly14",
+      "market_expectation": "Bullish/Neutral, Niedrige Volatilitaet",
+      "setup": {
+        "legs": "1x SELL Put",
+        "strike": "35-Delta",
+        "dte": 14
+      },
+      "entry": {
+        "iv_filter": {
+          "status": "BUCHWERT",
+          "wert": "IV(30d) >= RV(20d), Vortages-Schluss"
+        },
+        "red_day_units": {
+          "status": "BUCHWERT",
+          "wert": "3 nach Red Day, sonst 1"
+        },
+        "earnings": {
+          "status": "BUCHWERT",
+          "wert": "Skip wenn Earnings in (heute, Verfall]"
+        }
+      },
+      "sizing": {
+        "unit_pct": {
+          "status": "BUCHWERT",
+          "wert": "1% Equity Cash (3% Red Day)"
+        },
+        "whole_contracts": {
+          "status": "BUCHWERT",
+          "wert": true
+        }
+      },
+      "exit": {
+        "take_profit": {
+          "status": "BUCHWERT",
+          "wert": "kein TP, Hold to Expiry"
+        },
+        "itm_at_expiry": {
+          "status": "BUCHWERT",
+          "wert": "Buyback vor Close, kein Assignment"
+        }
+      },
+      "backtest": {
+        "cagr_pct": 21.6,
+        "worst_drop_pct": 8.6,
+        "win_rate_pct": 84.2,
+        "trades": 3316,
+        "year_2022_pct": 13.1
+      },
+      "pseudo_code": [
+        "IF iv>=rv AND NOT earnings AND cash_free: units=3 IF red_day ELSE 1",
+        "qty=floor(equity*0.01*units/(strike*100)); IF qty<1: SKIP",
+        "SELL put(35d, ~14 DTE, qty) # kein TP",
+        "ON expiry: IF ITM: BUY back before close"
+      ]
+    },
+    {
+      "id": "S1-F",
+      "name": "Weekly Puts Friday-only",
+      "book": "Strasse Income (5 Years of Data)",
+      "chapter": "Ch. 14",
+      "impl": "weekly14friday",
+      "market_expectation": "Bullish/Neutral, Niedrige Volatilitaet",
+      "setup": {
+        "legs": "1x SELL Put",
+        "strike": "35-Delta",
+        "dte": 14
+      },
+      "entry": {
+        "iv_filter": {
+          "status": "BUCHWERT",
+          "wert": "IV >= RV"
+        },
+        "cadence": {
+          "status": "BUCHWERT",
+          "wert": "nur letzter Handelstag/Woche"
+        }
+      },
+      "sizing": {
+        "unit_pct": {
+          "status": "BUCHWERT",
+          "wert": "5% (15% Red Day)"
+        }
+      },
+      "exit": {
+        "take_profit": {
+          "status": "BUCHWERT",
+          "wert": "Hold to Expiry"
+        }
+      },
+      "backtest": {
+        "cagr_pct": 20.5,
+        "worst_drop_pct": 8.0,
+        "trades": 694
+      },
+      "pseudo_code": [
+        "IF last_trading_day AND iv>=rv: SELL put(35d, ~14 DTE, floor(equity*0.05*units/(strike*100)))"
+      ]
+    },
+    {
+      "id": "S2",
+      "name": "Red Day Put Playbook 35-35-35",
+      "book": "Strasse Income (5 Years of Data)",
+      "chapter": "Ch. 15",
+      "impl": "playbook3535 (Repo: 0.5x/25% Cap statt Buch-3x/1%)",
+      "market_expectation": "Bullish/Neutral, Niedrige Volatilitaet",
+      "setup": {
+        "legs": "1x SELL Put",
+        "strike": "35-Delta",
+        "dte": 35
+      },
+      "entry": {
+        "iv_filter": {
+          "status": "BUCHWERT",
+          "wert": "IV >= RV"
+        },
+        "red_day_units": {
+          "status": "BUCHWERT",
+          "wert": "3 nach Red Day"
+        }
+      },
+      "sizing": {
+        "unit_pct": {
+          "status": "BUCHWERT",
+          "wert": "1% (3% Red Day)"
+        }
+      },
+      "exit": {
+        "take_profit": {
+          "status": "BUCHWERT",
+          "wert": "GTC Buyback bei 35% Profit (65% des Last Trade)"
+        },
+        "else": {
+          "status": "BUCHWERT",
+          "wert": "Hold to Expiry"
+        }
+      },
+      "backtest": {
+        "cagr_pct": 16.3,
+        "worst_drop_pct": 7.2,
+        "win_rate_pct": 96.5,
+        "trades": 3485,
+        "year_2022_pct": 8.6
+      },
+      "pseudo_code": [
+        "IF iv>=rv AND NOT earnings: SELL put(35d, ~35 DTE) + GTC BUY at 0.65*last_trade",
+        "IF target never fills: hold to expiry"
+      ]
+    },
+    {
+      "id": "S3",
+      "name": "Set and Forget 100 Days",
+      "book": "Strasse Income (5 Years of Data)",
+      "chapter": "Ch. 16",
+      "impl": "setforget100",
+      "market_expectation": "Bullish/Neutral, Niedrige Volatilitaet",
+      "setup": {
+        "legs": "1x SELL Put",
+        "strike": "30-Delta",
+        "dte": 100
+      },
+      "entry": {
+        "iv_filter": {
+          "status": "BUCHWERT",
+          "wert": "IV >= RV"
+        },
+        "red_day_units": {
+          "status": "BUCHWERT",
+          "wert": "3 nach Red Day"
+        }
+      },
+      "sizing": {
+        "unit_pct": {
+          "status": "BUCHWERT",
+          "wert": "1% (3% Red Day)"
+        }
+      },
+      "exit": {
+        "take_profit": {
+          "status": "BUCHWERT",
+          "wert": "GTC Buyback bei 20% Profit (80% des Last Trade)"
+        }
+      },
+      "backtest": {
+        "cagr_pct": 11.3,
+        "worst_drop_pct": 11.6,
+        "win_rate_pct": 98.7,
+        "trades": 3001,
+        "year_2022_pct": 4.0
+      },
+      "variants": [
+        {
+          "name": "monthly",
+          "unit_pct": {
+            "status": "BUCHWERT",
+            "wert": "10% -> 4.0%/4.1%; 20% -> 7.3%/5.2%, kein Red-Day-Tripling"
+          }
+        }
+      ]
+    },
+    {
+      "id": "S4",
+      "name": "Monthly ETF Put",
+      "book": "Strasse Income (5 Years of Data)",
+      "chapter": "Ch. 11",
+      "impl": "monthlyetf",
+      "market_expectation": "Bullish/Neutral, Niedrige Volatilitaet",
+      "setup": {
+        "legs": "1x SELL Put auf ETF",
+        "strike": "30-Delta",
+        "dte": 30
+      },
+      "entry": {
+        "iv_filter": {
+          "status": "BUCHWERT",
+          "wert": "IV >= RV, sonst naechster Tag"
+        },
+        "cadence": {
+          "status": "BUCHWERT",
+          "wert": "1 Kontrakt/Monat"
+        }
+      },
+      "sizing": {
+        "collateral": {
+          "status": "BUCHWERT",
+          "wert": "ganzes Konto Cash, kein Margin"
+        }
+      },
+      "exit": {
+        "take_profit": {
+          "status": "BUCHWERT",
+          "wert": "Hold to Expiry"
+        },
+        "itm_at_expiry": {
+          "status": "BUCHWERT",
+          "wert": "Buyback vor Close oder Assignment -> Wheel"
+        }
+      },
+      "backtest": {
+        "cagr_pct": 13.7,
+        "worst_drop_pct": 15.1,
+        "win_rate_pct": 90.7,
+        "trades": 43,
+        "underlying": "SMH"
+      },
+      "variants": [
+        {
+          "name": "20-Delta",
+          "cagr_pct": 9.7,
+          "worst_drop_pct": 12.0
+        }
+      ]
+    },
+    {
+      "id": "S5",
+      "name": "Covered Calls",
+      "book": "Strasse Income (5 Years of Data)",
+      "chapter": "Ch. 12",
+      "impl": "coveredcall",
+      "market_expectation": "Neutral/Bullish (Income auf Shares), Niedrige Volatilitaet",
+      "setup": {
+        "legs": "1x SELL Call pro 100 Shares",
+        "strike": "20-Delta (konservativ 15-Delta), >= Cost Basis",
+        "dte": 45
+      },
+      "entry": {
+        "earnings_exdiv": {
+          "status": "BUCHWERT",
+          "wert": "Earnings/Ex-Dividend vor Verkauf pruefen"
+        },
+        "iv_filter": {
+          "status": "NICHT_DEFINIERT",
+          "standardwert_vorschlag": "Buch definiert keinen IV-Filter fuer Covered Calls; Standardwert: IV>=RV wie S1-S4"
+        }
+      },
+      "sizing": {
+        "contracts": {
+          "status": "BUCHWERT",
+          "wert": "1 pro 100 Shares"
+        }
+      },
+      "exit": {
+        "take_profit": {
+          "status": "BUCHWERT",
+          "wert": "Hold to Expiry; ITM -> Called Away oder Buyback"
+        }
+      },
+      "backtest": {
+        "beats_holding": "6/19 Namen, kleinerer DD auf allen 19"
+      },
+      "variants": [
+        {
+          "name": "30d/30Delta",
+          "note": {
+            "status": "BUCHWERT",
+            "wert": "getestet, schlechter als 45d/20Delta"
+          }
+        }
+      ]
+    },
+    {
+      "id": "S6",
+      "name": "The Full Wheel",
+      "book": "Strasse Income (5 Years of Data)",
+      "chapter": "Ch. 13",
+      "impl": "wheelput",
+      "market_expectation": "Neutral (Put -> Shares -> Call), Niedrige Volatilitaet",
+      "setup": {
+        "legs": "30-Delta Put ~30 DTE -> Assignment -> 30d Call bei max(30-Delta, Cost Basis)",
+        "strike": "30-Delta; Call-Strike >= Basis",
+        "dte": 30
+      },
+      "entry": {
+        "iv_filter": {
+          "status": "NICHT_DEFINIERT",
+          "standardwert_vorschlag": "Buch: optional ('use the filter if you want'); Standardwert: IV>=RV"
+        }
+      },
+      "sizing": {
+        "per_name": {
+          "status": "BUCHWERT",
+          "wert": "max 1/5 bis 1/3 Konto, 3-5 Namen"
+        }
+      },
+      "exit": {
+        "take_profit": {
+          "status": "BUCHWERT",
+          "wert": "Hold to Expiry (50%-TP getestet, schlechter)"
+        }
+      },
+      "backtest": {
+        "beats_holding": "22/52 Namen, kleinerer DD auf allen 52"
+      },
+      "pseudo_code": [
+        "IF no shares: SELL put(30d, ~30 DTE); ON expiry IF ITM: take shares, basis=strike-premium",
+        "ELSE: SELL call(30d, strike=max(30d, basis)); ON expiry IF ITM: called away, repeat"
+      ]
+    },
+    {
+      "id": "S7",
+      "name": "Small-Account Single Put",
+      "book": "Strasse Income (5 Years of Data)",
+      "chapter": "Ch. 18",
+      "impl": "smallaccount",
+      "market_expectation": "Bullish/Neutral, Niedrige Volatilitaet",
+      "setup": {
+        "legs": "1x SELL Put",
+        "strike": "30-Delta",
+        "dte": 30
+      },
+      "entry": {
+        "iv_filter": {
+          "status": "BUCHWERT",
+          "wert": "IV >= RV"
+        }
+      },
+      "sizing": {
+        "contracts": {
+          "status": "BUCHWERT",
+          "wert": "ganze Kontrakte, 1x gleichzeitig"
+        }
+      },
+      "exit": {
+        "take_profit": {
+          "status": "BUCHWERT",
+          "wert": "50% Profit"
+        }
+      },
+      "backtest": {
+        "note": {
+          "status": "BUCHWERT",
+          "wert": "$5k/$10k/$25k/$50k getestet; $10k Sektor-ETF < T-Bills"
+        }
+      }
+    },
+    {
+      "id": "S8",
+      "name": "Rolling-Overlay (optional)",
+      "book": "Strasse Income (5 Years of Data)",
+      "chapter": "Ch. 9",
+      "impl": "book_rules.roll_triggered (Default: KEIN Rolling)",
+      "market_expectation": "Bullish/Neutral",
+      "setup": {
+        "legs": "Buyback + neuer Put gleicher Strike, +35 DTE, fuer Credit"
+      },
+      "entry": {
+        "trigger": {
+          "status": "BUCHWERT",
+          "wert": "ITM bei T-2 ohne TP-Hit"
+        },
+        "max_rolls": {
+          "status": "BUCHWERT",
+          "wert": "3 (1 Roll = schlechteste Variante)"
+        }
+      },
+      "sizing": {
+        "status": "NICHT_DEFINIERT",
+        "standardwert_vorschlag": "kein eigenes Sizing; Standardwert: wie S2 (1%-Unit)"
+      },
+      "exit": {
+        "take_profit": {
+          "status": "BUCHWERT",
+          "wert": "Break-even / 35% / Hold (getestet)"
+        }
+      },
+      "backtest": {
+        "never_roll": "16.3%/7.2%",
+        "roll3_hold": "18.7%/9.3%",
+        "roll1_2022": "4.3-5.5% vs 8.6% ohne"
+      }
+    },
+    {
+      "id": "S9",
+      "name": "Margin-Varianten (nur Vergleich)",
+      "book": "Strasse Income (5 Years of Data)",
+      "chapter": "Ch. 18",
+      "impl": "nicht implementiert (bewusst)",
+      "market_expectation": "Bullish/Neutral",
+      "setup": {
+        "legs": "wie S1/S2 auf Margin"
+      },
+      "entry": {
+        "status": "BUCHWERT",
+        "wert": "wie S1/S2"
+      },
+      "sizing": {
+        "status": "BUCHWERT",
+        "wert": "Broker-Margin statt Full Cash"
+      },
+      "exit": {
+        "status": "BUCHWERT",
+        "wert": "wie S1/S2"
+      },
+      "backtest": {
+        "playbook_margin": "42.9%/13.7%",
+        "weekly_margin": "71.9%/18.5%"
+      }
+    },
+    {
+      "id": "L1",
+      "name": "Weekly Cash KaChing Formula",
+      "book": "Lawrence Weekly KaChing",
+      "chapter": "Ch. 7",
+      "impl": "kaching",
+      "market_expectation": "Bullish/Neutral, Niedrige Volatilitaet",
+      "setup": {
+        "legs": "BUY Long Put (Insurance) + SELL Short Weekly Put",
+        "long_put": {
+          "status": "BUCHWERT",
+          "wert": "~120 DTE (90-120), nach Earnings, 25-Delta (risk-on 35-40)"
+        },
+        "short_put": {
+          "status": "BUCHWERT",
+          "wert": "8 DTE (Do->Fr), ATM 50-Delta; konservativ 27-Delta/38-Delta"
+        }
+      },
+      "entry": {
+        "edge": {
+          "status": "BUCHWERT",
+          "wert": "aufwaerts/seitwaerts, 3-Monats-Bild, MA 20/50/100"
+        },
+        "earnings": {
+          "status": "BUCHWERT",
+          "wert": "nie durch Earnings, Re-Entry 2-3 Tage danach"
+        },
+        "long_past_earnings": {
+          "status": "BUCHWERT",
+          "wert": true
+        }
+      },
+      "sizing": {
+        "risk_pct": {
+          "status": "BUCHWERT",
+          "wert": "<=5% pro Trade, meist 3%"
+        },
+        "max_loss_per_contract": {
+          "status": "BUCHWERT",
+          "wert": "(ShortK-LongK-Credit)*100; Bsp. ($74-$70-$1.28)*100=$272"
+        }
+      },
+      "exit": {
+        "take_profit": {
+          "status": "BUCHWERT",
+          "wert": "80% der Praemie gebucht (40-50% volatil)"
+        },
+        "long_put_close": {
+          "status": "BUCHWERT",
+          "wert": "30 Tage vor Verfall"
+        }
+      },
+      "management": {
+        "status": "BUCHWERT",
+        "wert": "Verlust unbegrenzt in naechste Woche rollen solange Edge intakt; neues Low mit Volumen -> raus"
+      },
+      "pseudo_code": [
+        "IF edge AND NOT earnings_in_short AND long_expiry>next_earnings: BUY put(25d,~120DTE)+SELL put(50d,8DTE)",
+        "IF short_value<=0.2*credit: BUY back (80% banked)",
+        "IF long_dte<=30: CLOSE long",
+        "IF short ITM near expiry AND edge: ROLL next week"
+      ]
+    },
+    {
+      "id": "L2",
+      "name": "KaChing Double Dip",
+      "book": "Lawrence Weekly KaChing",
+      "chapter": "Ch. 9",
+      "impl": "Management-Regel auf L1",
+      "market_expectation": "Bullish/Neutral",
+      "setup": {
+        "legs": "frueh schliessen + neu verkaufen (gleichwoechig hoeherer Strike Di / naechste Woche Mi)"
+      },
+      "entry": {
+        "trigger": {
+          "status": "BUCHWERT",
+          "wert": "80% gebucht ODER Short-Delta < Long-Delta"
+        }
+      },
+      "sizing": {
+        "status": "NICHT_DEFINIERT",
+        "standardwert_vorschlag": "kein eigenes Sizing; Standardwert: wie L1"
+      },
+      "exit": {
+        "status": "BUCHWERT",
+        "wert": "wie L1"
+      }
+    },
+    {
+      "id": "L3",
+      "name": "Supersize Long Call",
+      "book": "Lawrence Weekly KaChing",
+      "chapter": "Ch. 13",
+      "impl": "nicht als Builder (unhedged directional)",
+      "market_expectation": "Bullish, Hohe Volatilitaet",
+      "setup": {
+        "legs": "BUY Long Call, gleiche Expiry wie Long Put",
+        "variants": {
+          "status": "BUCHWERT",
+          "wert": "50-Delta ATM ($50/$3.97) / 70-Delta 50-50 ($45/$6.80) / Deep ITM 94-Delta ($27.50/$19.68, Zeitwert=1% Kurs)"
+        }
+      },
+      "entry": {
+        "status": "BUCHWERT",
+        "wert": "nur in Aufwaertstrend"
+      },
+      "sizing": {
+        "contracts": {
+          "status": "BUCHWERT",
+          "wert": "2-3, unhedged (nie 10 wie beim Put)"
+        }
+      },
+      "exit": {
+        "status": "NICHT_DEFINIERT",
+        "standardwert_vorschlag": "Buch nennt keinen Stop fuer Long Calls; Standardwert: -35% wie L4"
+      }
+    },
+    {
+      "id": "L4",
+      "name": "Supersize Bull Call Vertical Spread",
+      "book": "Lawrence Weekly KaChing",
+      "chapter": "Ch. 13",
+      "impl": "kachingspread",
+      "market_expectation": "Bullish, Hohe Volatilitaet",
+      "setup": {
+        "legs": "BUY $50 Call $3.97 / SELL $55 Call $1.87 (Buch-Beispiel)",
+        "net_debit": {
+          "status": "BUCHWERT",
+          "wert": "$2.10"
+        },
+        "max_profit": {
+          "status": "BUCHWERT",
+          "wert": "$290/Kontrakt"
+        },
+        "breakeven": {
+          "status": "BUCHWERT",
+          "wert": "$52.10"
+        }
+      },
+      "entry": {
+        "status": "BUCHWERT",
+        "wert": "nur in Aufwaertstrend"
+      },
+      "sizing": {
+        "risk_pct": {
+          "status": "BUCHWERT",
+          "wert": "<=3% pro Trade (Ch. 13)"
+        }
+      },
+      "exit": {
+        "stop": {
+          "status": "BUCHWERT",
+          "wert": "-35% (10 Kontrakte: -$735)"
+        }
+      }
+    },
+    {
+      "id": "L5",
+      "name": "Small-Account KaChing",
+      "book": "Lawrence Weekly KaChing",
+      "chapter": "Ch. 15",
+      "impl": "kaching mit 1 Kontrakt",
+      "market_expectation": "Bullish/Neutral",
+      "setup": {
+        "legs": "wie L1"
+      },
+      "entry": {
+        "pdt": {
+          "status": "BUCHWERT",
+          "wert": "max 3 KaChings/Woche"
+        },
+        "strikes": {
+          "status": "BUCHWERT",
+          "wert": "$1-Inkremente bevorzugt"
+        }
+      },
+      "sizing": {
+        "contracts": {
+          "status": "BUCHWERT",
+          "wert": "1 Kontrakt; $10k: $500/5% statt $1.500/15%"
+        }
+      },
+      "exit": {
+        "status": "BUCHWERT",
+        "wert": "wie L1"
+      }
+    },
+    {
+      "id": "L6",
+      "name": "Advanced-Definitionen (Diagonal/Calendar/Butterfly/Condor/Collar/Married Put)",
+      "book": "Lawrence Weekly KaChing",
+      "chapter": "Ch. 13",
+      "impl": "nicht implementiert (nur Strukturen)",
+      "market_expectation": "je nach Struktur",
+      "setup": {
+        "legs": {
+          "status": "ILLUSTRATIV",
+          "wert": "Diagonal $40/$45; Iron Butterfly $50/$55/$45; Iron Condor $105/$110/$95/$90 (Credit $2.00, Max Loss $3.00); Collar; Married Put"
+        }
+      },
+      "entry": {
+        "status": "NICHT_DEFINIERT",
+        "standardwert_vorschlag": "Buch gibt keine Entry-Regeln; Standardwert: Debit-Spreads wie L4 (Stop -35%), Credit-Spreads wie L1 (TP 80%)"
+      },
+      "sizing": {
+        "status": "NICHT_DEFINIERT",
+        "standardwert_vorschlag": "Standardwert: <=3% wie L4"
+      },
+      "exit": {
+        "status": "NICHT_DEFINIERT",
+        "standardwert_vorschlag": "Standardwert: wie L4/L1"
+      }
+    },
+    {
+      "id": "D1",
+      "name": "AMP 1-2-2",
+      "book": "Domm/Ahrens All Market Trading Profits",
+      "chapter": "Ch. 7.1",
+      "impl": "amp122book",
+      "market_expectation": "Neutral (nicht-direktional), alle 4 Regime",
+      "setup": {
+        "legs": "BUY 1x 30-Delta Put, SELL 2x 18-Delta Puts, BUY 2x 3-Delta Puts (Teenies)",
+        "underlying": {
+          "status": "BUCHWERT",
+          "wert": "SPX (oder /ES)"
+        },
+        "dte": 150,
+        "otm_points": {
+          "status": "BUCHWERT",
+          "wert": "100-250 SPX-Punkte"
+        },
+        "widths": {
+          "status": "BUCHWERT",
+          "wert": "delta-basiert (dynamisch)"
+        },
+        "delta_neutral": {
+          "status": "BUCHWERT",
+          "wert": "30-36+6=0"
+        }
+      },
+      "entry": {
+        "execution": {
+          "status": "BUCHWERT",
+          "wert": "Single Ticket, kein Legging"
+        },
+        "iv_filter": {
+          "status": "NICHT_DEFINIERT",
+          "standardwert_vorschlag": "Buch nennt nur Vol-abhaengige Platzierung; Standardwert: IV>=RV wie B1"
+        }
+      },
+      "sizing": {
+        "see": "D4"
+      },
+      "exit": {
+        "take_profit": {
+          "status": "NICHT_DEFINIERT",
+          "standardwert_vorschlag": "Buch definiert keinen %-Wert; Standardwert: 50% des Max Profit als GTC (analog D6-Beispiel)"
+        }
+      },
+      "pseudo_code": [
+        "upper=put(30d,~150DTE); middle=put(18d); lower=put(3d)",
+        "IF abs(+1*Du-2*Dm+2*Dl)>0.05: REPOSITION upper ELSE SKIP",
+        "SELL ticket(BUY 1 upper, SELL 2 middle, BUY 2 lower) + GTC TP"
+      ]
+    },
+    {
+      "id": "D2",
+      "name": "Traditional Long Put BWB",
+      "book": "Domm/Ahrens All Market Trading Profits",
+      "chapter": "Ch. 4",
+      "impl": "nicht implementiert (Foundation ohne Teenies)",
+      "market_expectation": "Neutral",
+      "setup": {
+        "legs": {
+          "status": "BUCHWERT",
+          "wert": "+1 / -2 / +1 OTM Puts"
+        }
+      },
+      "entry": {
+        "status": "NICHT_DEFINIERT",
+        "standardwert_vorschlag": "Standardwert: wie D1"
+      },
+      "sizing": {
+        "status": "NICHT_DEFINIERT",
+        "standardwert_vorschlag": "Standardwert: wie D4"
+      },
+      "exit": {
+        "status": "NICHT_DEFINIERT",
+        "standardwert_vorschlag": "Standardwert: wie D1"
+      }
+    },
+    {
+      "id": "D3",
+      "name": "Campaign/Laddering",
+      "book": "Domm/Ahrens All Market Trading Profits",
+      "chapter": "Ch. 7.4",
+      "impl": "campaign_step (Repo)",
+      "market_expectation": "Neutral",
+      "setup": {
+        "layers": {
+          "status": "BUCHWERT",
+          "wert": "4 Layer a 1/4 Max-Allocation, gestaffelt Wochen, aelteste ersetzen"
+        }
+      },
+      "entry": {
+        "status": "BUCHWERT",
+        "wert": "gestaffelte Layer statt einer grossen Position"
+      },
+      "sizing": {
+        "status": "BUCHWERT",
+        "wert": "1/4 pro Layer"
+      },
+      "exit": {
+        "status": "BUCHWERT",
+        "wert": "Layer-Replace bei TP/Exit"
+      }
+    },
+    {
+      "id": "D4",
+      "name": "Crash-Proof Position Sizing",
+      "book": "Domm/Ahrens All Market Trading Profits",
+      "chapter": "Ch. 7.3",
+      "impl": "book_rules.amp_planned_capital",
+      "market_expectation": "Neutral",
+      "setup": {
+        "legs": "Prozess, keine Struktur"
+      },
+      "entry": {
+        "backtest_years": {
+          "status": "BUCHWERT",
+          "wert": ">=8 Jahre, 1 Tranche"
+        }
+      },
+      "sizing": {
+        "max_margin": {
+          "status": "BUCHWERT",
+          "wert": "schlimmster Tag im Backtest"
+        },
+        "buffer_pct": {
+          "status": "BUCHWERT",
+          "wert": "80%"
+        },
+        "planned_capital": {
+          "status": "BUCHWERT",
+          "wert": "Max Margin / 0.80 (Bsp. $6.000/0.80=$7.500)"
+        }
+      },
+      "exit": {
+        "status": "BUCHWERT",
+        "wert": "Stresstest Crash/Grind/Sideways/Bull"
+      }
+    },
+    {
+      "id": "D5",
+      "name": "Margin (SPAN/Portfolio vs Reg-T)",
+      "book": "Domm/Ahrens All Market Trading Profits",
+      "chapter": "Ch. 7.2",
+      "impl": "nicht implementiert (Broker-Abhaengig)",
+      "market_expectation": "Neutral",
+      "setup": {
+        "legs": "Margin-Wahl, keine Struktur"
+      },
+      "entry": {
+        "portfolio_margin_min": {
+          "status": "BUCHWERT",
+          "wert": "$100.000"
+        },
+        "span_min": {
+          "status": "BUCHWERT",
+          "wert": "$2.000"
+        },
+        "regt": {
+          "status": "BUCHWERT",
+          "wert": "2:1, volle Expiry-Risiko"
+        }
+      },
+      "sizing": {
+        "profit_stacking": {
+          "status": "BUCHWERT",
+          "wert": "<=50% konservativ (Schwab max 85%)"
+        }
+      },
+      "exit": {
+        "status": "BUCHWERT",
+        "wert": "Margin-Expansion beachten"
+      }
+    },
+    {
+      "id": "D6",
+      "name": "Management-Trigger + Beispiel-Plan",
+      "book": "Domm/Ahrens All Market Trading Profits",
+      "chapter": "Ch. 7.5",
+      "impl": "nicht implementiert (Tabelle im PDF leer)",
+      "market_expectation": "Neutral",
+      "setup": {
+        "legs": {
+          "status": "BUCHWERT",
+          "wert": "Iron Condor Beispiel (SPY, 45 DTE, Shorts 1 SD, Longs $10 weiter)"
+        }
+      },
+      "entry": {
+        "delta_threshold": {
+          "status": "NICHT_DEFINIERT",
+          "standardwert_vorschlag": "Standardwert: +/-0.10 Delta pro Tranche"
+        },
+        "opportunistic_add": {
+          "status": "NICHT_DEFINIERT",
+          "standardwert_vorschlag": "Standardwert: +1 Layer bei -3% bis -7% unter Entry"
+        },
+        "vix_threshold": {
+          "status": "NICHT_DEFINIERT",
+          "standardwert_vorschlag": "Standardwert: VIX>25 -> keine neuen Layer"
+        }
+      },
+      "sizing": {
+        "per_trade": {
+          "status": "BUCHWERT",
+          "wert": "2% (Beispiel)"
+        },
+        "max_open": {
+          "status": "BUCHWERT",
+          "wert": "3 Condors (Beispiel)"
+        }
+      },
+      "exit": {
+        "take_profit": {
+          "status": "BUCHWERT",
+          "wert": "50% Profit (Beispiel)"
+        },
+        "stop": {
+          "status": "BUCHWERT",
+          "wert": "200% Credit-Loss (Beispiel)"
+        },
+        "adjust": {
+          "status": "BUCHWERT",
+          "wert": "bei Touch / 21 DTE (Beispiel)"
+        }
+      }
+    },
+    {
+      "id": "R1-R24",
+      "name": "Royal Ch.4-7 Strategien (24x, alle illustrativ)",
+      "book": "Royal Options Trading 101",
+      "chapter": "Ch. 4-7",
+      "impl": "royalbullput/royalbearcall/royalbullcall/royalbearput (nur Verticals)",
+      "market_expectation": "je nach Strategie",
+      "setup": {
+        "legs": {
+          "status": "ILLUSTRATIV",
+          "wert": "ABC $40/6M (Single-Leg); XYZ $50 (Covered Call $52.50 4M $2.50; Protective Put $50 2M $1.25; Straddle $50 3M $5+$5; Strangle $45/$55; Collar $45/$55 2M); Verticals $5-10 Breiten 3M; Butterfly/Condor 1-2M"
+        }
+      },
+      "entry": {
+        "status": "NICHT_DEFINIERT",
+        "standardwert_vorschlag": "Buch definiert keine Entry-Filter; Standardwert: IV>=RV (B1) + Earnings-Skip"
+      },
+      "sizing": {
+        "status": "NICHT_DEFINIERT",
+        "standardwert_vorschlag": "Buch definiert kein Sizing; Standardwert: <=2% pro Trade (B1 Ch. 18)"
+      },
+      "exit": {
+        "status": "NICHT_DEFINIERT",
+        "standardwert_vorschlag": "Buch definiert keine Exits; Standardwert: Credit-Spreads TP 50%, Debit-Spreads Stop -35% (B2 L4)"
+      }
+    },
+    {
+      "id": "B5",
+      "name": "Options Trading A to Z (Book 2)",
+      "book": "Strasse A to Z",
+      "chapter": "-",
+      "impl": "nicht implementiert",
+      "note": "PDF: 4 Seiten, nur Cover + 2 QR-Codes, kein Text-Layer. Keine extrahierbaren Strategieregeln."
+    }
+  ]
+}

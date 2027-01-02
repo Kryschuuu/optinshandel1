@@ -1,4 +1,4 @@
-.PHONY: install test lint demo backtest shadow serve paper paper-costs tui bot bot-fresh radar radar-fresh radar-watch journal tui-live help doctor \
+.PHONY: install test lint demo backtest backtest-2y shadow serve paper paper-costs tui bot bot-fresh radar radar-fresh radar-watch journal tui-live help doctor \
 	smoke-live smoke-massive smoke-polygon smoke-alpaca-paper
 
 # Interpreter resolution: the active virtualenv first (so `make` and `python -m app`
@@ -29,6 +29,12 @@ demo:
 
 backtest:
 	$(PY) -m app backtest --strategy playbook3535 --output var/backtest.json
+
+# 2-Jahres-Backtest über alle Strategien (synthetische Benchmark-Daten).
+# Aufruf: make backtest-2y [SEED=7] [MARKETS="SPY QQQ"] [STRATEGIES="weekly14 kaching"]
+backtest-2y:
+	$(PY) scripts/backtest_2y.py $(if $(SEED),--seed $(SEED)) \
+		$(if $(MARKETS),--markets $(MARKETS)) $(if $(STRATEGIES),--strategies $(STRATEGIES))
 
 shadow:
 	$(PY) -m app shadow --strategy amp122 --output var/shadow.json
@@ -80,7 +86,7 @@ help:
 	@echo "Einrichten:  install | test | lint | doctor"
 	@echo "Handeln:     bot | bot-fresh | radar | radar-fresh | radar-watch"
 	@echo "Ansehen:     serve (Dashboard :8000) | tui-live | journal [NOTE=\"Text\"]"
-	@echo "Üben:        demo | paper | paper-costs | tui | backtest | shadow"
+	@echo "Üben:        demo | paper | paper-costs | tui | backtest | backtest-2y | shadow"
 	@echo "Details:     docs/BEFEHLE.md"
 
 # ---- Opt-in, env-gated, READ-ONLY live smoke (never part of `make test`) ----

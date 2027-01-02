@@ -19,11 +19,19 @@ class BacktestSuite:
         risk_gate: RiskGate | None = None,
         slippage_bps: Decimal = Decimal("0"),
         fee_per_leg: Decimal = Decimal("0"),
+        exit_policy: str = "next_quote",
+        stop_loss_pct: Decimal = Decimal("1"),
+        close_at_expiry_dte: int = 0,
+        max_holding_bars: int | None = None,
     ) -> None:
         self.strategy = strategy
         self.risk_gate = risk_gate or RiskGate()
         self.slippage_bps = slippage_bps
         self.fee_per_leg = fee_per_leg
+        self.exit_policy = exit_policy
+        self.stop_loss_pct = stop_loss_pct
+        self.close_at_expiry_dte = close_at_expiry_dte
+        self.max_holding_bars = max_holding_bars
 
     def _engine(self) -> BacktestEngine:
         return BacktestEngine(
@@ -31,6 +39,10 @@ class BacktestSuite:
             risk_gate=self.risk_gate,
             slippage_bps=self.slippage_bps,
             fee_per_leg=self.fee_per_leg,
+            exit_policy=self.exit_policy,
+            stop_loss_pct=self.stop_loss_pct,
+            close_at_expiry_dte=self.close_at_expiry_dte,
+            max_holding_bars=self.max_holding_bars,
         )
 
     def run(self, snapshots: list[MarketSnapshot], **run_kwargs) -> BacktestResult:

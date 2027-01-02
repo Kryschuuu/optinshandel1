@@ -11,6 +11,7 @@
 ## Regeln und Betrieb
 
 - [Strategien](STRATEGIES.md)
+- [Buch-Strategie-Regelwerk](BOOK_STRATEGY_RULEBOOK.md) · [JSON](strategy_rulebook.json)
 - [Risk-Gate](RISK_GATE.md)
 - [Runbook](RUNBOOK.md)
 - [Incident Response](INCIDENT_RESPONSE.md)
@@ -22,4 +23,5 @@
 - [API](API.md)
 - [Adapter und Datenquellen](ADAPTERS.md)
 - [Backtesting](BACKTESTING.md)
+- [2-Jahres-Backtest: Vorgehen und Berichte](BACKTEST_2Y.md)
 - [Changelog](../CHANGELOG.md)

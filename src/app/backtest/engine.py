@@ -17,6 +17,10 @@ from app.schemas import (
 from app.strategies.base import Strategy
 from app.utils import sha256_text
 
+EXIT_POLICY_NEXT_QUOTE = "next_quote"
+EXIT_POLICY_HOLD = "hold_until_exit"
+_EXIT_POLICIES = (EXIT_POLICY_NEXT_QUOTE, EXIT_POLICY_HOLD)
+
 
 @dataclass
 class _OpenTrade:
@@ -29,15 +33,28 @@ class _OpenTrade:
     entry_legs: list
     fees: Decimal
     max_loss: Decimal
+    profit_target_pct: Decimal | None = None
+    expiration: date | None = None
+    premium_basis: Decimal = Decimal("0")
+    bars_held: int = 0
 
 
 class BacktestEngine:
-    """Simulate one open campaign at a time, closing at the next available quotes.
+    """Simulate one open campaign at a time.
 
-    This alpha engine is intended for research comparisons, not portfolio accounting.
-    It charges adverse slippage on both entry and exit and fees per leg.  If an exit
-    quote is unavailable at the final snapshot, entry prices are used and the trade
-    is flagged; this assumption is reported in metadata rather than hidden.
+    ``exit_policy="next_quote"`` (default) reproduces the original alpha
+    behaviour: the campaign closes at the first snapshot that quotes every
+    leg, i.e. after one snapshot interval. ``exit_policy="hold_until_exit"``
+    instead honours the strategy's own exit rule (profit target, stop loss,
+    expiration, optional holding cap), which is required to backtest
+    hold-to-expiry strategies such as the book rules (35 % profit target,
+    hold to expiration).
+
+    This engine is intended for research comparisons, not portfolio accounting.
+    It charges adverse slippage on both entry and exit and fees per leg.  If an
+    exit quote is unavailable at the final snapshot, entry prices are used and
+    the trade is flagged; this assumption is reported in metadata rather than
+    hidden.
     """
 
     def __init__(
@@ -48,14 +65,30 @@ class BacktestEngine:
         slippage_bps: Decimal = Decimal("0"),
         fee_per_leg: Decimal = Decimal("0"),
         apply_risk_gate: bool = True,
+        exit_policy: str = EXIT_POLICY_NEXT_QUOTE,
+        stop_loss_pct: Decimal = Decimal("1"),
+        close_at_expiry_dte: int = 0,
+        max_holding_bars: int | None = None,
     ) -> None:
         if slippage_bps < 0 or fee_per_leg < 0:
             raise ValueError("Costs cannot be negative")
+        if exit_policy not in _EXIT_POLICIES:
+            raise ValueError(f"exit_policy must be one of {_EXIT_POLICIES}")
+        if stop_loss_pct <= 0:
+            raise ValueError("stop_loss_pct must be positive")
+        if close_at_expiry_dte < 0:
+            raise ValueError("close_at_expiry_dte cannot be negative")
+        if max_holding_bars is not None and max_holding_bars < 1:
+            raise ValueError("max_holding_bars must be at least 1")
         self.strategy = strategy
         self.risk_gate = risk_gate or RiskGate()
         self.slippage_bps = slippage_bps
         self.fee_per_leg = fee_per_leg
         self.apply_risk_gate = apply_risk_gate
+        self.exit_policy = exit_policy
+        self.stop_loss_pct = stop_loss_pct
+        self.close_at_expiry_dte = close_at_expiry_dte
+        self.max_holding_bars = max_holding_bars
 
     def run(
         self,
@@ -95,7 +128,13 @@ class BacktestEngine:
                 quotes_by_symbol = {quote.option_symbol: quote for quote in snapshot.quotes}
                 required_symbols = {leg.option_symbol for leg in open_trade.entry_legs}
                 can_close = required_symbols <= quotes_by_symbol.keys()
-                if can_close or is_final:
+                exit_reason: str | None = None
+                if can_close:
+                    open_trade.bars_held += 1
+                    exit_reason = self._exit_reason(open_trade, snapshot, quotes_by_symbol)
+                if is_final:
+                    exit_reason = exit_reason or "FINAL_SNAPSHOT"
+                if exit_reason is not None:
                     missing = not can_close
                     if missing:
                         missing_exit_quotes += 1
@@ -106,6 +145,7 @@ class BacktestEngine:
                         equity,
                         peak_equity,
                         use_entry_fallback=missing,
+                        exit_reason=exit_reason,
                     )
                     trades.append(trade)
                     open_trade = None
@@ -157,7 +197,13 @@ class BacktestEngine:
         if open_trade is not None and ordered:
             snapshot = ordered[-1]
             trade, equity, peak_equity = self._close_trade(
-                open_trade, snapshot, {}, equity, peak_equity, use_entry_fallback=True
+                open_trade,
+                snapshot,
+                {},
+                equity,
+                peak_equity,
+                use_entry_fallback=True,
+                exit_reason="FINAL_SNAPSHOT",
             )
             trades.append(trade)
             missing_exit_quotes += 1
@@ -205,6 +251,48 @@ class BacktestEngine:
             data_quality=snapshot.data_quality,
         )
 
+    def _exit_reason(
+        self,
+        open_trade: _OpenTrade,
+        snapshot: MarketSnapshot,
+        quotes_by_symbol: dict[str, OptionQuote],
+    ) -> str | None:
+        """Decide whether the campaign closes at this snapshot, and why.
+
+        ``next_quote`` (default) closes at the first snapshot with quotes for
+        every leg, preserving the original alpha behaviour. ``hold_until_exit``
+        honours the strategy's own exit rule: profit target, stop loss,
+        expiration and an optional holding cap. Mark-to-market uses the same
+        conservative side prices the exit itself would pay (sell at bid,
+        buy at ask) but no slippage, so the trigger is not double-charged.
+        """
+        if self.exit_policy == EXIT_POLICY_NEXT_QUOTE:
+            return "NEXT_QUOTE"
+        mark_prices: dict[str, Decimal] = {}
+        for leg in open_trade.entry_legs:
+            quote = quotes_by_symbol.get(leg.option_symbol)
+            if quote is None:
+                return None
+            exit_action = OrderAction.SELL if leg.action == OrderAction.BUY else OrderAction.BUY
+            mark_prices[leg.option_symbol] = (
+                quote.bid if exit_action == OrderAction.SELL else quote.ask
+            )
+        mark_exit = self._cash_flow(open_trade.entry_legs, mark_prices, exiting=True)
+        unrealized = open_trade.expected_entry_cash_flow + mark_exit
+        target = open_trade.profit_target_pct
+        if target is not None and target > 0 and open_trade.premium_basis > 0:
+            if unrealized >= target * open_trade.premium_basis:
+                return "PROFIT_TARGET"
+        if open_trade.max_loss > 0 and unrealized <= -self.stop_loss_pct * open_trade.max_loss:
+            return "STOP_LOSS"
+        if open_trade.expiration is not None:
+            days_left = (open_trade.expiration - snapshot.as_of.date()).days
+            if days_left <= self.close_at_expiry_dte:
+                return "EXPIRY"
+        if self.max_holding_bars is not None and open_trade.bars_held >= self.max_holding_bars:
+            return "MAX_HOLDING_BARS"
+        return None
+
     def _open_trade(self, intent, snapshot: MarketSnapshot) -> _OpenTrade:
         expected_entry = self._cash_flow(intent.legs, {leg.option_symbol: leg.limit_price for leg in intent.legs})
         actual_prices = {
@@ -223,6 +311,9 @@ class BacktestEngine:
             entry_legs=list(intent.legs),
             fees=fees,
             max_loss=intent.max_loss,
+            profit_target_pct=intent.profit_target_pct,
+            expiration=min((leg.expiration for leg in intent.legs), default=None),
+            premium_basis=abs(expected_entry),
         )
 
     def _close_trade(
@@ -234,6 +325,7 @@ class BacktestEngine:
         peak_equity: Decimal,
         *,
         use_entry_fallback: bool,
+        exit_reason: str = "NEXT_QUOTE",
     ) -> tuple[BacktestTrade, Decimal, Decimal]:
         expected_exit_prices: dict[str, Decimal] = {}
         actual_exit_prices: dict[str, Decimal] = {}
@@ -276,6 +368,7 @@ class BacktestEngine:
             net_pnl=net,
             max_loss=open_trade.max_loss,
             missing_exit_quotes=missing or use_entry_fallback,
+            exit_reason=exit_reason,
         )
         return trade, equity, peak
 

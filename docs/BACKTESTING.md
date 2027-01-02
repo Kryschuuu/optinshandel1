@@ -8,6 +8,40 @@ Falls am finalen Snapshot Exit-Quotes fehlen, werden Entry-Preise als Fallback v
 
 Der Backtester ist eine Campaign-Simulation, kein vollständiges Portfolio-, Margin- oder Steuer-Accounting. Daily P&L wird pro Kalendertag zurückgesetzt (Gemessen gegen die Equity am Tagesstart, so dass das Risk-Gate-Limit `DAILY_LOSS_LIMIT` im Backtest wirksam ist); Drawdown wird über den Running Peak berechnet.
 
+## Exit-Policy
+
+Die Engine kennt zwei Exit-Policies:
+
+| Policy | Verhalten | Verwendung |
+|---|---|---|
+| `next_quote` (Default) | Schließt beim ersten Snapshot, der alle Legs quotet — also nach einem Snapshot-Intervall. | Bisheriges Alpha-Verhalten; bleibt der Default, damit bestehende Läufe und Tests unverändert bleiben. |
+| `hold_until_exit` | Folgt der Strategie: Profit-Ziel, Stop-Loss, Verfall, Halte-Cap. | Nötig für Buchstrategien, die bis zum Ziel oder Verfall halten. |
+
+```python
+BacktestEngine(
+    strategy,
+    exit_policy="hold_until_exit",
+    stop_loss_pct=Decimal("1"),    # Stop bei 100 % des definierten Maximalverlusts
+    close_at_expiry_dte=0,          # spätestens am Verfallstag schließen
+    max_holding_bars=25,            # Sicherheitsnetz gegen Endlosschleifen
+)
+```
+
+Regeln der Reihenfolge (erster Treffer gewinnt): `PROFIT_TARGET` → `STOP_LOSS` →
+`EXPIRY` → `MAX_HOLDING_BARS`. Am letzten Snapshot wird immer geschlossen
+(`FINAL_SNAPSHOT`). Das Profit-Ziel stammt aus `intent.profit_target_pct`, der
+Stop aus `intent.max_loss`; beide Werte kommen damit aus dem Buchregelwerk und
+nicht aus der Engine. Die Bewertung nutzt dieselben ungunstigen Seiten wie der
+echte Exit (Verkauf zum Bid, Kauf zum Ask), aber ohne Slippage, damit der Trigger
+nicht doppelt belastet wird.
+
+Jeder Trade trägt `exit_reason`, und die Auswertung zählt die Gründe — so ist
+sichtbar, ob eine Strategie über das Profit-Ziel, den Verfall oder den Stop
+aussteigt.
+
+Eine vollständige 2-Jahres-Auswertung über alle Strategien beschreibt
+[BACKTEST_2Y.md](BACKTEST_2Y.md).
+
 ## Metriken
 
 - **Net Expectancy:** Summe der Net-PnL geteilt durch Anzahl geschlossener Trades.

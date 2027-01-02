@@ -80,7 +80,8 @@ Optionen von `journal`: `--output PFAD`, `--state PFAD`, `--audit PFAD`, `--csv`
 | `paper` | `python -m app paper --strategy putspread --data examples/my_snapshots.json` | Session auf Beispieldaten |
 | `paper-costs` | – | Dasselbe mit Gebühren und Slippage, eigene Datei |
 | `tui` | `python -m app tui --strategy putspread --data examples/my_snapshots.json` | Beispiel Schritt für Schritt |
-| `backtest` | `python -m app backtest --strategy playbook3535` | Backtest |
+| `backtest` | `python -m app backtest --strategy playbook3535` | Backtest einer Strategie |
+| `backtest-2y` | `python scripts/backtest_2y.py` | 2-Jahres-Backtest über alle Strategien |
 | `shadow` | `python -m app shadow --strategy amp122` | Entscheidungen ohne Broker |
 | – | `python -m app worker` | Ein Shadow-Durchlauf |
 
@@ -88,6 +89,8 @@ Optionen von `journal`: `--output PFAD`, `--state PFAD`, `--audit PFAD`, `--csv`
 > `python -m app paper --data examples/my_snapshots.json --state var/uebung.json --fresh`
 
 Optionen von `paper` zusätzlich: `--feed mock|massive|auto` (`polygon` = alter Name), `--symbol`, `--as-of`, `--fee-per-leg`, `--slippage-bps`, `--output`.
+
+Optionen von `backtest-2y`: `--markets SPY QQQ` (Standard SPY QQQ IWM), `--strategies NAME ...` (Standard alle), `--seed`, `--initial-equity`, `--risk-budget`, `--fee-per-leg`, `--slippage-bps`, `--shock-pct`, `--output-dir` (Standard `var/backtests/backtest_2y`), `--save-data`, `--data-dir`. Vorgehen und Berichte: [BACKTEST_2Y.md](BACKTEST_2Y.md).
 
 Optionen von `backtest`: `--data`, `--initial-equity` (Standard 1.000.000), `--risk-budget` (20.000), `--base-quantity`, `--fee-per-leg`, `--slippage-bps`, `--output`, `--out-of-sample --train-end ISO [--test-start ISO]`, `--stress-test --stress-scenario crash|spike --stress-shock-pct 0.05`.
 

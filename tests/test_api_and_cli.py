@@ -9,6 +9,7 @@ from app.api.main import create_app
 from app.audit_monitor import MemoryAuditLog
 from app.cli import main
 from app.config import Settings
+from app.strategies.factory import STRATEGY_NAMES
 
 
 def _client(tmp_path):
@@ -59,7 +60,9 @@ def test_cli_backtest_and_shadow_write_json(tmp_path, capsys):
 def test_cli_demo_runs_both_strategies(capsys):
     assert main(["demo"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert set(payload) == {"amp122", "playbook3535", "putspread"}
+    # Demo runs every registered strategy; the original three must be present.
+    assert {"amp122", "playbook3535", "putspread"} <= set(payload)
+    assert set(payload) == set(STRATEGY_NAMES)
 
 
 def test_cli_missing_data_file_fails_without_traceback(tmp_path, capsys):
