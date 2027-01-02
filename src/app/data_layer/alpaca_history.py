@@ -80,6 +80,10 @@ TRADING_BASE_URL = "https://paper-api.alpaca.markets"
 
 #: Options quote/trade aggregation feed. ``indicative`` works on the free plan.
 FEEDS = ("indicative", "opra")
+#: Contract statuses of ``/v2/options/contracts``. ``active`` alone answers
+#: empty for any expiration window already in the past (those contracts are
+#: ``inactive``), so history imports must query both and merge.
+CONTRACT_STATUSES = ("active", "inactive")
 #: Alpaca returns bars sorted by symbol, so a page may contain one symbol only.
 MAX_SYMBOLS_PER_REQUEST = 100
 #: Alpaca's own limit for these endpoints.
@@ -415,29 +419,51 @@ class AlpacaHistoryClient:
         return closes
 
     def option_contracts(
-        self, underlying: str, *, expiration_gte: date, expiration_lte: date
+        self,
+        underlying: str,
+        *,
+        expiration_gte: date,
+        expiration_lte: date,
+        statuses: Sequence[str] = CONTRACT_STATUSES,
     ) -> list[dict[str, Any]]:
-        """Active contract specs (strike, expiry, right) — real data."""
+        """Active **and** expired contract specs (strike, expiry, right) — real data.
+
+        Alpaca returns only ``status=active`` contracts by default; everything
+        that has already expired is ``inactive``.  A historical expiration window
+        (e.g. ``2024-02-01`` to ``2026-01-01``) therefore contains *only*
+        inactive contracts and the active-only query answers empty — the cause of
+        the historical ``no_contracts`` failures.  Both statuses are queried and
+        merged (deduplicated by OCC symbol, first occurrence wins).
+        """
+        if not statuses:
+            raise ValueError("statuses must not be empty")
+        unknown = [status for status in statuses if status not in CONTRACT_STATUSES]
+        if unknown:
+            raise ValueError(f"contract status must be one of {CONTRACT_STATUSES}, not {unknown}")
         params = {
             "underlying_symbols": underlying.upper(),
-            "status": "active",
             "expiration_date_gte": expiration_gte.isoformat(),
             "expiration_date_lte": expiration_lte.isoformat(),
         }
         # Contract specs live on the *trading* API (/v2/options/contracts); the
         # data host only serves bars and snapshots. Asking the wrong host returns
         # a misleading 404 even with a perfect key.
-        contracts = list(
-            self._paginate(
+        merged: dict[str, dict[str, Any]] = {}
+        for status in statuses:
+            for contract in self._paginate(
                 TRADING_BASE_URL,
                 "/v2/options/contracts",
-                params,
+                {**params, "status": status},
                 keys=("option_contracts", "contracts"),
-            )
-        )
+            ):
+                symbol = contract.get("symbol")
+                if isinstance(symbol, str) and symbol not in merged:
+                    merged[symbol] = contract
+        contracts = list(merged.values())
         if not contracts:
             raise AlpacaHistoryError(
-                f"Alpaca returned no contracts for {underlying}", reason="no_contracts"
+                f"Alpaca returned no contracts for {underlying}",
+                reason="no_contracts",
             )
         return contracts
 
@@ -961,6 +987,7 @@ __all__ = [
     "AlpacaCredentials",
     "AlpacaHistoryClient",
     "AlpacaHistoryError",
+    "CONTRACT_STATUSES",
     "FEEDS",
     "ImportConfig",
     "build_snapshots",

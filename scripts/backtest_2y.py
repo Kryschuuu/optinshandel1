@@ -23,6 +23,7 @@ Performance-Aussage). Vorgehensweise, Marktbegründung und Grenzen stehen in
 from __future__ import annotations
 
 import argparse
+import sys
 from decimal import Decimal
 from pathlib import Path
 
@@ -145,23 +146,41 @@ def main() -> int:
         f"Starte 2-Jahres-Backtest: {len(markets)} Märkte x {len(args.strategies)} Strategien "
         f"x {args.seeds} Marktwelten ({args.frequency}) ..."
     )
-    report = run_benchmark(
-        markets=markets,
-        strategies=args.strategies,
-        seed=args.seed,
-        seeds=args.seeds,
-        frequency=args.frequency,
-        walk_forward=args.walk_forward,
-        include_random_baseline=args.random_baseline,
-        initial_equity=Decimal(args.initial_equity),
-        risk_budget=Decimal(args.risk_budget),
-        fee_per_leg=Decimal(args.fee_per_leg),
-        slippage_bps=Decimal(args.slippage_bps),
-        shock_pct=Decimal(args.shock_pct),
-        data_dir=args.data_dir,
-        save_data=args.save_data,
-        risk_gate=build_risk_gate(args.risk_profile),
-    )
+    try:
+        report = run_benchmark(
+            markets=markets,
+            strategies=args.strategies,
+            seed=args.seed,
+            seeds=args.seeds,
+            frequency=args.frequency,
+            walk_forward=args.walk_forward,
+            include_random_baseline=args.random_baseline,
+            initial_equity=Decimal(args.initial_equity),
+            risk_budget=Decimal(args.risk_budget),
+            fee_per_leg=Decimal(args.fee_per_leg),
+            slippage_bps=Decimal(args.slippage_bps),
+            shock_pct=Decimal(args.shock_pct),
+            data_dir=args.data_dir,
+            save_data=args.save_data,
+            risk_gate=build_risk_gate(args.risk_profile),
+        )
+    except FileNotFoundError as exc:
+        print(f"Fehler: {exc}", file=sys.stderr)
+        if args.data_dir:
+            print(
+                f"Hinweis: {args.data_dir} enthält keine verwertbaren Snapshot-Dateien "
+                f"(gesucht: {args.data_dir}/<SYMBOL>.json). Importiere erst Daten, z. B.:",
+                file=sys.stderr,
+            )
+            print(
+                f"  python scripts/fetch_alpaca_history.py --start 2025-01-01 "
+                f"--end 2026-12-31 --out {args.data_dir}",
+                file=sys.stderr,
+            )
+        return 1
+    except ValueError as exc:
+        print(f"Fehler: {exc}", file=sys.stderr)
+        return 1
     base = Path(args.output_dir)
     run_id = archive.run_identity(report, label=args.label)
     run_dir = archive.create_run_dir(base, run_id)

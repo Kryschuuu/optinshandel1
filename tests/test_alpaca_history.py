@@ -215,11 +215,19 @@ def test_contract_specs_use_the_trading_api_and_bars_the_data_api():
     client.stock_bars("SPY", DAY_ONE, date(2025, 2, 26))
 
     hosts = {url.split("/")[2] for url, _ in transport.requests}
-    contract_urls = [url for url, _ in transport.requests if "contracts" in url]
-    assert contract_urls == [
+    contract_calls = [
+        (url, params)
+        for url, params in transport.requests
+        if url.endswith("/v2/options/contracts")
+    ]
+    # Both contract statuses are queried (active + expired/inactive), each paginated.
+    assert [url for url, _ in contract_calls] == [
+        "https://paper-api.alpaca.markets/v2/options/contracts",
+        "https://paper-api.alpaca.markets/v2/options/contracts",
         "https://paper-api.alpaca.markets/v2/options/contracts",
         "https://paper-api.alpaca.markets/v2/options/contracts",
     ]
+    assert [params["status"] for _, params in contract_calls] == ["active", "active", "inactive", "inactive"]
     assert "data.alpaca.markets" in hosts  # bars still come from the data host
     assert "paper-api.alpaca.markets" in hosts
 
@@ -243,11 +251,79 @@ def test_option_contracts_follow_next_page_token():
     contracts = client.option_contracts(
         "SPY", expiration_gte=DAY_ONE, expiration_lte=date(2025, 4, 30)
     )
+    # Both status queries serve the same two fixture pages; the OCC symbols are
+    # identical, so the merged result is deduplicated back to 40 contracts.
     assert len(contracts) == 40
-    # Two pages were requested: the second one carried the page token.
+    assert len({contract["symbol"] for contract in contracts}) == 40
     contract_calls = [params for url, params in transport.requests if url.endswith("/options/contracts")]
-    assert len(contract_calls) == 2
-    assert "page_token" in contract_calls[1]
+    assert len(contract_calls) == 4
+    assert contract_calls[1]["page_token"]  # second page of the first status
+
+
+class _StatusAwareContracts(FakeAlpacaTransport):
+    """Serves contracts only for ``status=inactive`` — a purely historical window."""
+
+    def request(self, method, url, *, params=None, headers=None, body=None, timeout=5.0):
+        params = dict(params or {})
+        if url.endswith("/v2/options/contracts") and "expiration_date_gte" in params:
+            if params.get("status") != "inactive":
+                return HttpResponse(status_code=200, text='{"option_contracts": []}')
+            token = params.get("page_token")
+            name = "contracts_page2.json" if token else "contracts_page1.json"
+            return HttpResponse(status_code=200, text=_fixture(name))
+        return super().request(method, url, params=params, headers=headers, body=body, timeout=timeout)
+
+
+def test_historical_window_needs_the_inactive_status():
+    """Regression: an expiration window in the past has no active contracts.
+
+    Alpaca answers ``status=active`` with an empty list once contracts have
+    expired; before the inactive query existed every historical import failed
+    with ``no_contracts`` (e.g. --start 2024-02-01 --end 2026-01-01).
+    """
+    client = _client(_StatusAwareContracts())
+    contracts = client.option_contracts("SPY", expiration_gte=DAY_ONE, expiration_lte=date(2025, 4, 30))
+    assert contracts
+    assert all(contract["symbol"].startswith("SPY") for contract in contracts)
+
+    # Active-only reproduces the old failure mode for historical windows.
+    with pytest.raises(AlpacaHistoryError) as excinfo:
+        client.option_contracts(
+            "SPY",
+            expiration_gte=DAY_ONE,
+            expiration_lte=date(2025, 4, 30),
+            statuses=("active",),
+        )
+    assert excinfo.value.reason == "no_contracts"
+
+
+def test_duplicated_contracts_across_statuses_are_deduplicated():
+    class _DuplicateContracts(FakeAlpacaTransport):
+        def request(self, method, url, *, params=None, headers=None, body=None, timeout=5.0):
+            params = dict(params or {})
+            if url.endswith("/v2/options/contracts") and "expiration_date_gte" in params:
+                token = params.get("page_token")
+                name = "contracts_page2.json" if token else "contracts_page1.json"
+                return HttpResponse(status_code=200, text=_fixture(name))
+            return super().request(method, url, params=params, headers=headers, body=body, timeout=timeout)
+
+    client = _client(_DuplicateContracts())
+    contracts = client.option_contracts("SPY", expiration_gte=DAY_ONE, expiration_lte=date(2025, 4, 30))
+    symbols = [contract["symbol"] for contract in contracts]
+    assert len(symbols) == len(set(symbols))
+
+
+def test_unknown_contract_status_is_rejected_before_any_request():
+    transport = FakeAlpacaTransport()
+    client = _client(transport)
+    with pytest.raises(ValueError):
+        client.option_contracts(
+            "SPY",
+            expiration_gte=DAY_ONE,
+            expiration_lte=date(2025, 4, 30),
+            statuses=("expired",),
+        )
+    assert not transport.requests
 
 
 def test_option_bars_keep_the_symbol_mapping_across_pages():

@@ -2,6 +2,13 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [Unreleased]
+
+### Fixed
+
+- **Historischer Alpaca-Import lieferte `no_contracts`.** `option_contracts` fragte `/v2/options/contracts` hart mit `status=active` ab; bereits verfallene Kontrakte sind bei Alpaca jedoch `inactive`, sodass jedes komplett in der Vergangenheit liegende Zeitfenster (z. B. `--start 2024-02-01 --end 2026-01-01`) leer blieb und der Import mit `no_contracts` abbrach. Der Client fragt jetzt beide Statuswerte (`active` + `inactive`, neues Konstanten-Set `CONTRACT_STATUSES`) ab, dedupliziert nach OCC-Symbol und meldet erst dann einen Fehler, wenn beide Antworten leer sind. Regressionstests decken das historische Fenster, die Deduplizierung und die Zurückweisung unbekannter Statuswerte ab; `docs/ALPACA_IMPORT.md` erklärt die Falle.
+- **`backtest_2y.py --data-dir` ohne importierte Daten warf einen Traceback** (`FileNotFoundError: Snapshot file not found: var/backtests/data/SPY.json`). Das Skript fängt jetzt fehlende Snapshot-Dateien und ungültige Werte ab und druckt eine einzeilige, auf Deutsch erklärende Fehlermeldung mit dem passenden Import-Befehl; `load_snapshots` nennt zusätzlich, wie die Daten erzeugt werden.
+
 ## [0.1.0-alpha.15] - 2027-01-02
 
 ### Fixed

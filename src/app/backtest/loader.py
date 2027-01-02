@@ -11,7 +11,11 @@ from app.schemas import MarketSnapshot
 def load_snapshots(path: str | Path) -> list[MarketSnapshot]:
     file_path = Path(path)
     if not file_path.is_file():
-        raise FileNotFoundError(f"Snapshot file not found: {file_path}")
+        raise FileNotFoundError(
+            f"Snapshot file not found: {file_path} — erzeuge/importiere die Daten zuerst "
+            "(z. B. python scripts/fetch_alpaca_history.py --out <dir> oder "
+            "python scripts/backtest_2y.py --save-data)"
+        )
     try:
         with file_path.open("r", encoding="utf-8") as handle:
             payload = json.load(handle)

@@ -395,3 +395,27 @@ def test_archived_run_keeps_its_identity_in_the_report(tmp_path):
     assert "**Bezeichnung:** unit test" in markdown
     assert (tmp_path / "index.md").is_file()
     assert directory.parent.name == "runs"
+
+
+def test_missing_data_dir_reports_a_clean_error_instead_of_a_traceback(tmp_path):
+    """Regression: --data-dir ohne importierte Daten bricht mit einer Zeile ab."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONPATH": str(root / "src")}
+    process = subprocess.run(
+        [
+            sys.executable, "scripts/backtest_2y.py",
+            "--data-dir", str(tmp_path / "leer"),
+            "--markets", "SPY", "--strategies", "putspread",
+            "--seeds", "1", "--no-walk-forward", "--no-random-baseline", "--no-pdf",
+        ],
+        capture_output=True, text=True, env=env, cwd=root, timeout=180,
+    )
+    assert process.returncode == 1
+    assert "Snapshot file not found" in process.stderr
+    assert "fetch_alpaca_history" in process.stderr
+    assert "Traceback" not in process.stderr
