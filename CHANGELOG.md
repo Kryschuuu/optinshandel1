@@ -2,6 +2,17 @@
 
 Alle notable Changes werden nach [Keep a Changelog](https://keepachangelog.com/) strukturiert. Die Versionierung folgt Semantic Versioning mit Alpha-Präfix.
 
+## [0.1.0-alpha.15] - 2027-01-02
+
+### Fixed
+
+- **Kontraktspezifikationen kamen vom falschen Host.** `option_contracts` rief `data.alpaca.markets/v1beta1/options/contracts` auf und bekam bei jedem echten Lauf HTTP 404 — der Datenhost liefert nur Bars und Snapshots. Kontrakte liegen auf der Trading-API (`paper-api.alpaca.markets/v2/options/contracts`). Der Import funktioniert damit erstmals wirklich gegen Alpaca; ein Regressionstest prüft jetzt Host *und* Pfad je Aufruf.
+- **`import app.backtest.pdf_report` scheiterte ohne `reportlab`.** Die Diagrammklassen nutzten `mm` bereits bei der Klassendefinition, weshalb das Modul ohne das optionale Paket nicht importierbar war — und `scripts/backtest_2y.py` importiert es unbedingt. Das Layout liegt jetzt in `_pdf_layout.py` (lädt `reportlab` beim Import), die öffentliche Schnittstelle prüft die Verfügbarkeit und meldet `PdfUnavailable`. Damit läuft der Backtest ohne `.[pdf]` durch und schreibt MD/JSON/CSV/SVG; nur das PDF fehlt.
+
+### Changed
+
+- Fehlermeldungen bei HTTP-Fehlern nennen jetzt Host und Pfad (z. B. `Alpaca rejected https://paper-api.alpaca.markets/v2/options/contracts`) plus eine Ursache je Statuscode — 401 falscher Key, 403 fehlender Plan, 404 falscher Host/Endpunkt, 429 zu schnell.
+
 ## [0.1.0-alpha.14] - 2027-01-02
 
 ### Added

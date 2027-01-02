@@ -54,12 +54,17 @@ class FakeAlpacaTransport:
         self.requests.append((url, params))
         if self.fail_401:
             return HttpResponse(status_code=401, text=_fixture("error_401.json"))
-        if "/options/contracts" in url and "paper-api" in url:
-            return HttpResponse(status_code=200, text=_fixture("trading_contracts_oi.json"))
-        if url.endswith("/options/contracts"):
+        if url.endswith("/v2/options/contracts"):
+            # Contract specs are filtered by expiry; the open-interest sweep is not.
+            if "expiration_date_gte" not in params:
+                return HttpResponse(status_code=200, text=_fixture("trading_contracts_oi.json"))
             token = params.get("page_token")
             name = "contracts_page2.json" if token else "contracts_page1.json"
             return HttpResponse(status_code=200, text=_fixture(name))
+        if url.endswith("/options/contracts"):
+            raise AssertionError(
+                f"contract specs must come from paper-api/v2, not {url}"
+            )
         if url.endswith("/options/bars"):
             if self._429_seen < self.fail_429_times:
                 self._429_seen += 1
@@ -200,6 +205,36 @@ def test_stock_bars_paginate_and_return_closes():
     assert len(closes) >= 40
     assert closes[DAY_ONE] == pytest.approx(590.0)
     assert all(value > 0 for value in closes.values())
+
+
+def test_contract_specs_use_the_trading_api_and_bars_the_data_api():
+    """Regression: /v1beta1/options/contracts on the data host answers 404."""
+    transport = FakeAlpacaTransport()
+    client = _client(transport)
+    client.option_contracts("SPY", expiration_gte=DAY_ONE, expiration_lte=date(2025, 4, 30))
+    client.stock_bars("SPY", DAY_ONE, date(2025, 2, 26))
+
+    hosts = {url.split("/")[2] for url, _ in transport.requests}
+    contract_urls = [url for url, _ in transport.requests if "contracts" in url]
+    assert contract_urls == [
+        "https://paper-api.alpaca.markets/v2/options/contracts",
+        "https://paper-api.alpaca.markets/v2/options/contracts",
+    ]
+    assert "data.alpaca.markets" in hosts  # bars still come from the data host
+    assert "paper-api.alpaca.markets" in hosts
+
+
+def test_http_404_reports_the_endpoint_it_asked():
+    class NotFound(FakeAlpacaTransport):
+        def request(self, method, url, *, params=None, headers=None, body=None, timeout=5.0):
+            return HttpResponse(status_code=404, text="{}")
+
+    client = _client(NotFound())
+    with pytest.raises(AlpacaHistoryError) as excinfo:
+        client.option_contracts("SPY", expiration_gte=DAY_ONE, expiration_lte=date(2025, 4, 30))
+    assert excinfo.value.reason == "http_404"
+    # The message must name host and path so a wrong host is obvious.
+    assert "paper-api.alpaca.markets/v2/options/contracts" in str(excinfo.value)
 
 
 def test_option_contracts_follow_next_page_token():

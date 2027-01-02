@@ -1,6 +1,6 @@
 # Optinshandel1 — Options-Research und Paper-Trading
 
-**Version:** `0.1.0-alpha.14`
+**Version:** `0.1.0-alpha.15`
 
 **Status:** Alpha · nur Paper-Handel (kein echtes Geld) · Standard `EXECUTION_MODE=SHADOW_PAPER`
 
